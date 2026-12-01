@@ -669,6 +669,43 @@ private slots:
         QSettings().remove("model");
     }
 
+    void discreteGpuReportsFreeVramInsteadOfRam() {
+        const Models::Memory parsed = Models::parseNvidiaSmi("8151, 4096\n24463, 24043\n");
+        QVERIFY(parsed.vram);
+        QCOMPARE(parsed.total, 23.9);
+        QCOMPARE(parsed.free, 23.5);
+
+        QTemporaryDir dir;
+        const QString state = dir.path() + "/state";
+        QDir().mkpath(state);
+        write(state + "/status.json", q("{'ram_total_gib': 125.2, 'vram_total_gib': 23.9, 'vram_free_gib': 1.0, 'models': {"
+                                        "'inkling': {'kind': 'text', 'name': 'Inkling 2 Mini', 'unit': 'active', 'observed': {'ram_used_gib': 1.9, 'gpu_used_gib': 22.9}},"
+                                        "'ace': {'kind': 'music', 'name': 'ACE-Step 1.5 Turbo', 'unit': 'inactive', 'fits': false, 'fit_reason': 'Not enough memory'}}}"));
+        write(state + "/list.json", q("[ {'id': 'inkling', 'kind': 'text', 'available': true, 'memory_gib': 23.3, 'memory_kind': 'vram'},"
+                                      "{'id': 'ace', 'kind': 'music', 'name': 'ACE-Step 1.5 Turbo', 'available': true, 'memory_gib': 8, 'memory_kind': 'vram'}]"));
+        write(dir.path() + "/meminfo", "MemTotal:       131072000 kB\nMemAvailable:   117440512 kB\n");
+        const QString fakeSmi = dir.path() + "/nvidia-smi";
+        write(fakeSmi, "#!/bin/sh\necho '24463, 1024'\n");
+        QFile::setPermissions(fakeSmi, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+
+        Models models(state, state + "/key", dir.path() + "/no-engine");
+        models.setMeminfoPath(dir.path() + "/meminfo");
+        models.setVramCommand(fakeSmi);
+        QVERIFY(models.memoryIsVram());
+        QCOMPARE(models.memoryTotal(), 23.9);
+        QTRY_COMPARE(models.memoryFree(), 1.0);
+        QCOMPARE(models.blockers(), QStringList{"Inkling 2 Mini"});
+        QCOMPARE(models.library().value("ace").toMap().value("needs").toDouble(), 8.0);
+        QVERIFY(!models.library().value("ace").toMap().value("fits").toBool());
+
+        // When Inkling stops and VRAM frees up, free VRAM updates live.
+        write(fakeSmi, "#!/bin/sh\necho '24463, 24043'\n");
+        models.readMemory();
+        QTRY_COMPARE(models.memoryFree(), 23.5);
+        QVERIFY(models.library().value("ace").toMap().value("fits").toBool());
+        QSettings().remove("model");
+    }
+
     void aFirstRunOffersWhatFitsAndLastsUntilTheFirstPrompt() {
         QTemporaryDir dir;
         const QString state = dir.path() + "/state";

@@ -65,10 +65,12 @@ class Models : public QObject {
     // a model comes or goes, so its rows stay put while one downloads.
     Q_PROPERTY(QStringList libraryIds READ libraryIds NOTIFY libraryIdsChanged)
     Q_PROPERTY(QVariantMap library READ library NOTIFY libraryChanged)
-    // The memory: the machine's, what's free for a model to load into, and
-    // the running models of every kind holding some, as {id, name, kind, gib}.
+    // The memory: the machine's (or discrete GPU's VRAM), what's free for a
+    // model to load into, and the running models of every kind holding some, as
+    // {id, name, kind, gib}.
     Q_PROPERTY(double memoryTotal READ memoryTotal NOTIFY libraryChanged)
     Q_PROPERTY(double memoryFree READ memoryFree NOTIFY libraryChanged)
+    Q_PROPERTY(bool memoryIsVram READ memoryIsVram NOTIFY libraryChanged)
     Q_PROPERTY(QVariantList holders READ holders NOTIFY libraryChanged)
     // While the manager is open, memory is read every few seconds: it has no
     // change signal, and what a running model holds moves as it works.
@@ -115,14 +117,18 @@ public:
     };
 
     // What's free for a model to load into, as the engine decides whether one
-    // fits (available memory plus what a GPU driver keeps pooled), in GiB, and
-    // what each running model holds now, by id, where the engine measured it.
+    // fits (available memory plus what a GPU driver keeps pooled, or free VRAM
+    // on a discrete GPU), in GiB, and what each running model holds now, by id,
+    // where the engine measured it.
     struct Memory {
         double total = 0;
         double free = 0;
+        bool vram = false;
         QHash<QString, double> held;
     };
     static Memory parseMeminfo(const QByteArray &meminfo);
+    // Output of `nvidia-smi --query-gpu=memory.total,memory.free --format=csv,noheader,nounits`.
+    static Memory parseNvidiaSmi(const QByteArray &output);
     // The running models of every kind, holding memory, biggest first.
     static QVariantList holdersFrom(const QJsonObject &status, const QJsonArray &list, const Memory &memory);
     // Which of the holders to stop so `needs` GiB fit: one that frees enough
@@ -144,6 +150,7 @@ public:
     ~Models() override {
         m_process.disconnect(this);
         m_memoryProcess.disconnect(this);
+        m_vramProcess.disconnect(this);
     }
     // On quit: lets go of the models in use, then stops every media model
     // running here that no other app holds, nor a tailnet machine uses.
@@ -233,11 +240,14 @@ public:
     QVariantMap library() const { return m_library; }
     double memoryTotal() const { return m_memory.total; }
     double memoryFree() const { return m_memory.free; }
+    bool memoryIsVram() const { return m_memory.vram; }
     QVariantList holders() const { return m_holders; }
     bool watching() const { return m_memoryTimer.isActive(); }
     void setWatching(bool watching);
     // /proc/meminfo, or a stand-in for tests.
     void setMeminfoPath(const QString &path) { m_meminfoPath = path; reload(); }
+    // nvidia-smi, or a stand-in (or empty) for tests.
+    void setVramCommand(const QString &command) { m_vramCommand = command; m_vramSample = {}; reload(); pollVram(); }
 
 signals:
     void changed();
@@ -257,6 +267,7 @@ private:
     void runNext();
     void updateLibrary();
     void readMeminfo();
+    void pollVram();
     // What starting a model takes: stopping what's in its way, then the start.
     QList<QStringList> startCommands(const QString &id) const;
     // Holds the models in use through the engine for as long as the app
@@ -279,8 +290,11 @@ private:
     QJsonObject m_status;
     QJsonArray m_list;
     Memory m_memory;
+    Memory m_vramSample;
     QString m_meminfoPath = "/proc/meminfo";
+    QString m_vramCommand;
     QProcess m_memoryProcess;
+    QProcess m_vramProcess;
     QProcess m_hold;
     QStringList m_held;
     QTimer m_memoryTimer;
@@ -289,4 +303,5 @@ private:
     QVariantList m_holders;
     double m_shownTotal = -1;
     double m_shownFree = -1;
+    bool m_shownVram = false;
 };
