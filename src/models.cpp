@@ -62,6 +62,7 @@ Models::Models(const QString &stateDirectory, const QString &keyPath, const QStr
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_debounce.start(); });
     connect(&m_debounce, &QTimer::timeout, this, [this] {
+        m_vramSample = {};
         reload();
         pollVram();
     });
@@ -295,7 +296,7 @@ Models::Memory Models::parseMeminfo(const QByteArray &meminfo) {
 }
 
 Models::Memory Models::parseNvidiaSmi(const QByteArray &output) {
-    Memory best;
+    QList<Memory> cards;
     for (const QByteArray &raw : output.split('\n')) {
         const QByteArray line = raw.trimmed();
         if (line.isEmpty())
@@ -308,15 +309,13 @@ Models::Memory Models::parseNvidiaSmi(const QByteArray &output) {
         const double freeMib = parts[1].trimmed().toDouble(&okFree);
         if (!okTotal || !okFree || totalMib <= 0 || freeMib < 0)
             continue;
-        const double total = std::round((totalMib / 1024.0) * 10) / 10;
-        const double free = std::round(std::min(total, freeMib / 1024.0) * 10) / 10;
-        if (total > best.total) {
-            best.total = total;
-            best.free = free;
-            best.vram = true;
-        }
+        Memory card;
+        card.total = std::round((totalMib / 1024.0) * 10) / 10;
+        card.free = std::round(std::min(card.total, freeMib / 1024.0) * 10) / 10;
+        card.vram = true;
+        cards << card;
     }
-    return best;
+    return cards.size() == 1 ? cards.first() : Memory{};
 }
 
 namespace {
@@ -348,8 +347,12 @@ QVariantList Models::holdersFrom(const QJsonObject &status, const QJsonArray &li
         const QString unit = row.value("unit").toString();
         if (unit != "active" && unit != "activating")
             continue;
+        const QJsonObject recipe = recipeOf(list, it.key());
+        const QString pool = row.value("memory_kind").toString(recipe.value("memory_kind").toString());
+        if (memory.vram && pool == "ram")
+            continue;
         // What it holds now, measured; else what it took to load.
-        const double gib = memory.held.contains(it.key()) ? memory.held.value(it.key()) : needsOf(row, recipeOf(list, it.key()), memory.vram);
+        const double gib = memory.held.contains(it.key()) ? memory.held.value(it.key()) : needsOf(row, recipe, memory.vram);
         holders << QVariantMap{{"id", it.key()}, {"name", row.value("name").toString(it.key())},
                                {"kind", row.value("kind").toString("text")}, {"gib", gib}};
     }
@@ -635,29 +638,10 @@ void Models::switchTo() {
 void Models::choose(const QString &id) {
     if (id == m_found.id || working())
         return;
-    // One already running is simply used from now on, unless it loads weights
-    // on demand (holding less than its peak while idle) and other models now
-    // leave too little free memory for it to render.
+    // One already running is simply used from now on: nothing to stop or start.
     for (const QVariant &choice : m_found.choices) {
         const QVariantMap row = choice.toMap();
         if (row.value("id").toString() == id && row.value("running").toBool()) {
-            const QVariantMap lib = m_library.value(id).toMap();
-            const double needs = lib.value("needs").toDouble();
-            const double held = lib.value("held").toDouble();
-            const double extra = std::max(0.0, needs - held);
-            if (extra > 0 && m_memory.total > 0 && extra > m_memory.free) {
-                double shortBy = 0;
-                const QVariantList room = roomFor(extra, m_memory.free, m_holders, id, &shortBy);
-                if (!room.isEmpty() && shortBy <= 0) {
-                    QList<QStringList> commands;
-                    for (const QVariant &holder : room)
-                        commands << QStringList{"stop", holder.toMap().value("id").toString()};
-                    m_chosen = id;
-                    emit changed();
-                    run(commands);
-                    return;
-                }
-            }
             m_error.clear();
             QSettings().setValue("model", id);
             reload();
@@ -766,7 +750,11 @@ void Models::readMeminfo() {
 void Models::pollVram() {
     if (!m_memory.vram || m_vramCommand.isEmpty() || m_vramProcess.state() != QProcess::NotRunning)
         return;
-    m_vramProcess.start(m_vramCommand, {"--query-gpu=memory.total,memory.free", "--format=csv,noheader,nounits"});
+    QStringList args{"--query-gpu=memory.total,memory.free", "--format=csv,noheader,nounits"};
+    const QString device = m_status.value("vram_device").toString();
+    if (!device.isEmpty())
+        args << "-i" << device;
+    m_vramProcess.start(m_vramCommand, args);
 }
 
 void Models::readMemory() {

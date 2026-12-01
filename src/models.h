@@ -247,7 +247,16 @@ public:
     // /proc/meminfo, or a stand-in for tests.
     void setMeminfoPath(const QString &path) { m_meminfoPath = path; reload(); }
     // nvidia-smi, or a stand-in (or empty) for tests.
-    void setVramCommand(const QString &command) { m_vramCommand = command; m_vramSample = {}; reload(); pollVram(); }
+    void setVramCommand(const QString &command) {
+        if (m_vramProcess.state() != QProcess::NotRunning) {
+            m_vramProcess.kill();
+            m_vramProcess.waitForFinished(500);
+        }
+        m_vramCommand = command;
+        m_vramSample = {};
+        reload();
+        pollVram();
+    }
 
 signals:
     void changed();

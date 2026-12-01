@@ -670,17 +670,19 @@ private slots:
     }
 
     void discreteGpuReportsFreeVramInsteadOfRam() {
-        const Models::Memory parsed = Models::parseNvidiaSmi("8151, 4096\n24463, 24043\n");
+        const Models::Memory parsed = Models::parseNvidiaSmi("24463, 24043\n");
         QVERIFY(parsed.vram);
         QCOMPARE(parsed.total, 23.9);
         QCOMPARE(parsed.free, 23.5);
+        // Multiple cards without an engine-selected device are left to status.json.
+        QCOMPARE(Models::parseNvidiaSmi("8151, 4096\n24463, 24043\n").total, 0.0);
 
         QTemporaryDir dir;
         const QString state = dir.path() + "/state";
         QDir().mkpath(state);
-        write(state + "/status.json", q("{'ram_total_gib': 125.2, 'vram_total_gib': 23.9, 'vram_free_gib': 1.0, 'models': {"
-                                        "'inkling': {'kind': 'text', 'name': 'Inkling 2 Mini', 'unit': 'active', 'observed': {'ram_used_gib': 1.9, 'gpu_used_gib': 22.9}},"
-                                        "'ace': {'kind': 'music', 'name': 'ACE-Step 1.5 Turbo', 'unit': 'inactive', 'fits': false, 'fit_reason': 'Not enough memory'}}}"));
+        write(state + "/status.json", q("{'ram_total_gib': 125.2, 'vram_total_gib': 23.9, 'vram_free_gib': 2.0, 'vram_device': 'GPU-1111', 'models': {"
+                                        "'inkling': {'kind': 'text', 'memory_kind': 'vram', 'name': 'Inkling 2 Mini', 'unit': 'active', 'observed': {'ram_used_gib': 1.9, 'gpu_used_gib': 22.9}},"
+                                        "'ace': {'kind': 'music', 'memory_kind': 'vram', 'name': 'ACE-Step 1.5 Turbo', 'unit': 'inactive', 'fits': false, 'fit_reason': 'Not enough memory'}}}"));
         write(state + "/list.json", q("[ {'id': 'inkling', 'kind': 'text', 'available': true, 'memory_gib': 23.3, 'memory_kind': 'vram'},"
                                       "{'id': 'ace', 'kind': 'music', 'name': 'ACE-Step 1.5 Turbo', 'available': true, 'memory_gib': 8, 'memory_kind': 'vram'}]"));
         write(dir.path() + "/meminfo", "MemTotal:       131072000 kB\nMemAvailable:   117440512 kB\n");
