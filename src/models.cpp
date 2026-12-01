@@ -11,6 +11,7 @@
 #include <QUrl>
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace {
 
@@ -99,6 +100,12 @@ Models::Models(const QString &stateDirectory, const QString &keyPath, const QStr
     m_memoryTimer.setInterval(2000);
     connect(&m_memoryTimer, &QTimer::timeout, this, &Models::readMemory);
     connect(&m_memoryProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+        if (m_reprobeMemory) {
+            m_reprobeMemory = false;
+            if (!m_command.isEmpty())
+                m_memoryProcess.start(m_command, {"memory", "--json"});
+            return;
+        }
         QHash<QString, double> held;
         const QJsonObject measured = QJsonDocument::fromJson(m_memoryProcess.readAllStandardOutput()).object();
         if (code == 0 && status == QProcess::NormalExit)
@@ -107,26 +114,39 @@ Models::Models(const QString &stateDirectory, const QString &keyPath, const QStr
                     held.insert(it.key(), it.value().toDouble());
         m_memory.held = held;
         reload();
+        finishPendingStart();
+    });
+    connect(&m_memoryProcess, &QProcess::errorOccurred, this, [this] {
+        m_reprobeMemory = false;
+        m_memory.held.clear();
+        finishPendingStart();
     });
 
     connect(&m_vramProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+        if (m_reprobeVram) {
+            m_reprobeVram = false;
+            pollVram();
+            return;
+        }
         const Memory parsed = (code == 0 && status == QProcess::NormalExit)
                                   ? parseNvidiaSmi(m_vramProcess.readAllStandardOutput())
                                   : Memory{};
         if (parsed.total > 0) {
             m_vramSample = parsed;
+            reload();
         } else if (m_vramSample.total > 0) {
             m_vramSample = {};
-        } else {
-            return;
+            reload();
         }
-        reload();
+        finishPendingStart();
     });
     connect(&m_vramProcess, &QProcess::errorOccurred, this, [this] {
+        m_reprobeVram = false;
         if (m_vramSample.total > 0) {
             m_vramSample = {};
             reload();
         }
+        finishPendingStart();
     });
 
     reload();
@@ -605,7 +625,7 @@ QByteArray Models::keyFor(const QString &id) const {
 
 void Models::start() {
     if (m_found.state == "installed")
-        run(startCommands(m_found.id));
+        beginStart(m_found.id, true);
 }
 
 void Models::install() {
@@ -632,7 +652,7 @@ void Models::endSetup() {
 
 void Models::switchTo() {
     if (m_found.state == "blocked")
-        run(startCommands(m_found.id));
+        beginStart(m_found.id);
 }
 
 void Models::choose(const QString &id) {
@@ -650,7 +670,60 @@ void Models::choose(const QString &id) {
     }
     m_chosen = id;
     emit changed();
-    run(startCommands(id));
+    beginStart(id);
+}
+
+bool Models::hasRunningModels() const {
+    const QJsonObject models = m_status.value("models").toObject();
+    for (auto it = models.begin(); it != models.end(); ++it)
+        if (QStringList{"active", "activating"}.contains(it.value().toObject().value("unit").toString()))
+            return true;
+    return false;
+}
+
+void Models::beginStart(const QString &id, bool confirmStops) {
+    if (working())
+        return;
+    if (!m_memory.vram) {
+        run(startCommands(id));
+        return;
+    }
+    m_pendingStart = id;
+    m_pendingConfirmStops = confirmStops;
+    emit changed();
+    if (!m_vramCommand.isEmpty()) {
+        if (m_vramProcess.state() == QProcess::NotRunning)
+            pollVram();
+        else
+            m_reprobeVram = true;
+    }
+    if (hasRunningModels() && !m_command.isEmpty()) {
+        if (m_memoryProcess.state() == QProcess::NotRunning)
+            m_memoryProcess.start(m_command, {"memory", "--json"});
+        else
+            m_reprobeMemory = true;
+    }
+    finishPendingStart();
+}
+
+void Models::finishPendingStart() {
+    if (m_pendingStart.isEmpty()
+        || m_reprobeVram || m_reprobeMemory
+        || m_vramProcess.state() != QProcess::NotRunning
+        || m_memoryProcess.state() != QProcess::NotRunning)
+        return;
+    const QString target = std::exchange(m_pendingStart, {});
+    const bool confirmStops = std::exchange(m_pendingConfirmStops, false);
+    const QList<QStringList> commands = startCommands(target);
+    if (!watching())
+        m_memory.held.clear();
+    if (confirmStops && commands.size() > 1) {
+        // Fresh VRAM shows another model must now be stopped first; surface the
+        // updated "Stop … and start …" prompt instead of stopping it unannounced.
+        emit changed();
+        return;
+    }
+    run(commands);
 }
 
 QList<QStringList> Models::startCommands(const QString &id) const {
@@ -688,7 +761,7 @@ void Models::setUp(const QString &id) {
 void Models::startModel(const QString &id) {
     if (id == m_found.id) {
         if (!working() && (m_found.state == "installed" || m_found.state == "blocked"))
-            run(startCommands(id));
+            beginStart(id);
     } else {
         choose(id);
     }
@@ -760,10 +833,7 @@ void Models::pollVram() {
 void Models::readMemory() {
     // What each running model holds now, measured only while the manager is
     // open; the rest of the time, what it took to load stands in.
-    bool running = false;
-    const QJsonObject models = m_status.value("models").toObject();
-    for (auto it = models.begin(); it != models.end(); ++it)
-        running = running || QStringList{"active", "activating"}.contains(it.value().toObject().value("unit").toString());
+    const bool running = hasRunningModels();
     if (!running)
         m_memory.held.clear();
     else if (watching() && !m_command.isEmpty() && m_memoryProcess.state() == QProcess::NotRunning)

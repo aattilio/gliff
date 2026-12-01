@@ -201,7 +201,7 @@ public:
     // set: its dark version on a light theme where there is one, the local
     // model's for a vendor without a mark, and empty without Omarchy.
     Q_INVOKABLE static QString logo(const QString &vendor, bool light);
-    bool working() const { return m_process.state() != QProcess::NotRunning || !m_queue.isEmpty(); }
+    bool working() const { return m_process.state() != QProcess::NotRunning || !m_queue.isEmpty() || !m_pendingStart.isEmpty(); }
     QString error() const { return m_error; }
 
     // The ready model's server, as scheme://host:port, and the engine's key.
@@ -277,6 +277,9 @@ private:
     void updateLibrary();
     void readMeminfo();
     void pollVram();
+    bool hasRunningModels() const;
+    void beginStart(const QString &id, bool confirmStops = false);
+    void finishPendingStart();
     // What starting a model takes: stopping what's in its way, then the start.
     QList<QStringList> startCommands(const QString &id) const;
     // Holds the models in use through the engine for as long as the app
@@ -294,6 +297,12 @@ private:
     QList<QStringList> m_queue;
     // The model chosen, kept as the one to use once it has started.
     QString m_chosen;
+    // A model waiting on fresh VRAM and per-model hold measurements before
+    // deciding which running models to stop and starting it.
+    QString m_pendingStart;
+    bool m_pendingConfirmStops = false;
+    bool m_reprobeVram = false;
+    bool m_reprobeMemory = false;
     bool m_settingUp = false;
     // The engine's own files as last read, for the manager.
     QJsonObject m_status;
