@@ -109,11 +109,21 @@ Models::Models(const QString &stateDirectory, const QString &keyPath, const QStr
     });
 
     connect(&m_vramProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
-        if (code != 0 || status != QProcess::NormalExit)
-            return;
-        const Memory parsed = parseNvidiaSmi(m_vramProcess.readAllStandardOutput());
+        const Memory parsed = (code == 0 && status == QProcess::NormalExit)
+                                  ? parseNvidiaSmi(m_vramProcess.readAllStandardOutput())
+                                  : Memory{};
         if (parsed.total > 0) {
             m_vramSample = parsed;
+        } else if (m_vramSample.total > 0) {
+            m_vramSample = {};
+        } else {
+            return;
+        }
+        reload();
+    });
+    connect(&m_vramProcess, &QProcess::errorOccurred, this, [this] {
+        if (m_vramSample.total > 0) {
+            m_vramSample = {};
             reload();
         }
     });
@@ -625,10 +635,29 @@ void Models::switchTo() {
 void Models::choose(const QString &id) {
     if (id == m_found.id || working())
         return;
-    // One already running is simply used from now on: nothing to stop or start.
+    // One already running is simply used from now on, unless it loads weights
+    // on demand (holding less than its peak while idle) and other models now
+    // leave too little free memory for it to render.
     for (const QVariant &choice : m_found.choices) {
         const QVariantMap row = choice.toMap();
         if (row.value("id").toString() == id && row.value("running").toBool()) {
+            const QVariantMap lib = m_library.value(id).toMap();
+            const double needs = lib.value("needs").toDouble();
+            const double held = lib.value("held").toDouble();
+            const double extra = std::max(0.0, needs - held);
+            if (extra > 0 && m_memory.total > 0 && extra > m_memory.free) {
+                double shortBy = 0;
+                const QVariantList room = roomFor(extra, m_memory.free, m_holders, id, &shortBy);
+                if (!room.isEmpty() && shortBy <= 0) {
+                    QList<QStringList> commands;
+                    for (const QVariant &holder : room)
+                        commands << QStringList{"stop", holder.toMap().value("id").toString()};
+                    m_chosen = id;
+                    emit changed();
+                    run(commands);
+                    return;
+                }
+            }
             m_error.clear();
             QSettings().setValue("model", id);
             reload();
@@ -841,11 +870,12 @@ void Models::reload() {
         QStringList order;
         const QVariantMap row = libraryFrom(m_status, m_list, m_memory, found.id, &order).value(found.id).toMap();
         const QVariantList room = row.value("room").toList();
+        const bool canUnblock = !room.isEmpty() && row.value("shortBy").toDouble() <= 0;
         if (row.value("needs").toDouble() > 0 && row.value("fits").toBool()) {
             found.state = "installed";
             found.blockers.clear();
             found.blockerIds.clear();
-        } else if (!room.isEmpty()) {
+        } else if (canUnblock) {
             found.state = "blocked";
             found.blockers.clear();
             found.blockerIds.clear();
