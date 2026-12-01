@@ -99,6 +99,23 @@ Models::Models(const QString &stateDirectory, const QString &keyPath, const QStr
 
     m_memoryTimer.setInterval(2000);
     connect(&m_memoryTimer, &QTimer::timeout, this, &Models::readMemory);
+    m_pendingTimer.setSingleShot(true);
+    m_pendingTimer.setInterval(5000);
+    connect(&m_pendingTimer, &QTimer::timeout, this, [this] {
+        if (m_pendingStart.isEmpty())
+            return;
+        m_reprobeVram = false;
+        m_reprobeMemory = false;
+        m_pendingStart.clear();
+        m_pendingConfirmStops = false;
+        m_chosen.clear();
+        if (m_vramProcess.state() != QProcess::NotRunning)
+            m_vramProcess.kill();
+        if (m_memoryProcess.state() != QProcess::NotRunning)
+            m_memoryProcess.kill();
+        m_error = tr("The model couldn't be started");
+        emit changed();
+    });
     connect(&m_memoryProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
         if (m_reprobeMemory) {
             m_reprobeMemory = false;
@@ -690,6 +707,7 @@ void Models::beginStart(const QString &id, bool confirmStops) {
     }
     m_pendingStart = id;
     m_pendingConfirmStops = confirmStops;
+    m_pendingTimer.start();
     emit changed();
     if (!m_vramCommand.isEmpty()) {
         if (m_vramProcess.state() == QProcess::NotRunning)
@@ -712,6 +730,7 @@ void Models::finishPendingStart() {
         || m_vramProcess.state() != QProcess::NotRunning
         || m_memoryProcess.state() != QProcess::NotRunning)
         return;
+    m_pendingTimer.stop();
     const QString target = std::exchange(m_pendingStart, {});
     const bool confirmStops = std::exchange(m_pendingConfirmStops, false);
     const QList<QStringList> commands = startCommands(target);
@@ -719,7 +738,8 @@ void Models::finishPendingStart() {
         m_memory.held.clear();
     if (confirmStops && commands.size() > 1) {
         // Fresh VRAM shows another model must now be stopped first; surface the
-        // updated "Stop … and start …" prompt instead of stopping it unannounced.
+        // updated prompt instead of stopping it unannounced.
+        m_chosen.clear();
         emit changed();
         return;
     }
@@ -759,11 +779,25 @@ void Models::setUp(const QString &id) {
 }
 
 void Models::startModel(const QString &id) {
+    if (working())
+        return;
+    const bool confirmStops = m_library.value(id).toMap().value("fits").toBool();
     if (id == m_found.id) {
-        if (!working() && (m_found.state == "installed" || m_found.state == "blocked"))
-            beginStart(id);
+        if (m_found.state == "installed" || m_found.state == "blocked")
+            beginStart(id, confirmStops);
     } else {
-        choose(id);
+        for (const QVariant &choice : m_found.choices) {
+            const QVariantMap row = choice.toMap();
+            if (row.value("id").toString() == id && row.value("running").toBool()) {
+                m_error.clear();
+                QSettings().setValue("model", id);
+                reload();
+                return;
+            }
+        }
+        m_chosen = id;
+        emit changed();
+        beginStart(id, confirmStops);
     }
 }
 

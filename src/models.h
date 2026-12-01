@@ -303,6 +303,7 @@ private:
     bool m_pendingConfirmStops = false;
     bool m_reprobeVram = false;
     bool m_reprobeMemory = false;
+    QTimer m_pendingTimer;
     bool m_settingUp = false;
     // The engine's own files as last read, for the manager.
     QJsonObject m_status;
