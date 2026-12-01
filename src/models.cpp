@@ -11,7 +11,6 @@
 #include <QUrl>
 #include <algorithm>
 #include <cmath>
-#include <utility>
 
 namespace {
 
@@ -75,54 +74,29 @@ Models::Models(const QString &stateDirectory, const QString &keyPath, const QStr
                                           .split('\n', Qt::SkipEmptyParts);
             const auto said = std::find_if(lines.rbegin(), lines.rend(), [](const QString &l) { return l.startsWith("Error: "); });
             m_error = said != lines.rend() ? said->mid(7).trimmed() : tr("The model couldn't be started");
-            m_queue.clear();
             m_chosen.clear();
             emit changed();
             return;
         }
         // Only a model that started becomes the one to use.
-        if (m_queue.isEmpty() && !m_chosen.isEmpty()) {
+        if (!m_chosen.isEmpty()) {
             QSettings().setValue("model", m_chosen);
             m_chosen.clear();
             reload();
         }
-        runNext();
+        emit changed();
     });
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart)
             return;
         m_error = tr("omarchy-models couldn't be run");
-        m_queue.clear();
         m_chosen.clear();
         emit changed();
     });
 
     m_memoryTimer.setInterval(2000);
     connect(&m_memoryTimer, &QTimer::timeout, this, &Models::readMemory);
-    m_pendingTimer.setSingleShot(true);
-    m_pendingTimer.setInterval(5000);
-    connect(&m_pendingTimer, &QTimer::timeout, this, [this] {
-        if (m_pendingStart.isEmpty())
-            return;
-        m_reprobeVram = false;
-        m_reprobeMemory = false;
-        m_pendingStart.clear();
-        m_pendingConfirmStops = false;
-        m_chosen.clear();
-        if (m_vramProcess.state() != QProcess::NotRunning)
-            m_vramProcess.kill();
-        if (m_memoryProcess.state() != QProcess::NotRunning)
-            m_memoryProcess.kill();
-        m_error = tr("The model couldn't be started");
-        emit changed();
-    });
     connect(&m_memoryProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
-        if (m_reprobeMemory) {
-            m_reprobeMemory = false;
-            if (!m_command.isEmpty())
-                m_memoryProcess.start(m_command, {"memory", "--json"});
-            return;
-        }
         QHash<QString, double> held;
         const QJsonObject measured = QJsonDocument::fromJson(m_memoryProcess.readAllStandardOutput()).object();
         if (code == 0 && status == QProcess::NormalExit)
@@ -131,39 +105,26 @@ Models::Models(const QString &stateDirectory, const QString &keyPath, const QStr
                     held.insert(it.key(), it.value().toDouble());
         m_memory.held = held;
         reload();
-        finishPendingStart();
-    });
-    connect(&m_memoryProcess, &QProcess::errorOccurred, this, [this] {
-        m_reprobeMemory = false;
-        m_memory.held.clear();
-        finishPendingStart();
     });
 
     connect(&m_vramProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
-        if (m_reprobeVram) {
-            m_reprobeVram = false;
-            pollVram();
-            return;
-        }
         const Memory parsed = (code == 0 && status == QProcess::NormalExit)
                                   ? parseNvidiaSmi(m_vramProcess.readAllStandardOutput())
                                   : Memory{};
         if (parsed.total > 0) {
             m_vramSample = parsed;
-            reload();
         } else if (m_vramSample.total > 0) {
             m_vramSample = {};
-            reload();
+        } else {
+            return;
         }
-        finishPendingStart();
+        reload();
     });
     connect(&m_vramProcess, &QProcess::errorOccurred, this, [this] {
-        m_reprobeVram = false;
         if (m_vramSample.total > 0) {
             m_vramSample = {};
             reload();
         }
-        finishPendingStart();
     });
 
     reload();
@@ -642,21 +603,21 @@ QByteArray Models::keyFor(const QString &id) const {
 
 void Models::start() {
     if (m_found.state == "installed")
-        beginStart(m_found.id, true);
+        run({"start", m_found.id});
 }
 
 void Models::install() {
     // A setup that failed is tried again the same way: the engine replaces
     // the failed record rather than inheriting its error.
     if (m_found.state == "installable" || (m_found.state == "installing" && m_found.setupPhase == "failed"))
-        run({{"use", m_found.id, "--detach"}});
+        run({"use", m_found.id, "--detach"});
 }
 
 void Models::download(const QString &id) {
     for (const QVariant &offer : m_found.offers) {
         const QVariantMap row = offer.toMap();
         if (row.value("id").toString() == id && (row.value("phase") == "offer" || row.value("phase") == "failed"))
-            run({{"use", id, "--detach"}});
+            run({"use", id, "--detach"});
     }
 }
 
@@ -669,7 +630,7 @@ void Models::endSetup() {
 
 void Models::switchTo() {
     if (m_found.state == "blocked")
-        beginStart(m_found.id);
+        run({"start", "--make-room", m_found.id});
 }
 
 void Models::choose(const QString &id) {
@@ -687,135 +648,45 @@ void Models::choose(const QString &id) {
     }
     m_chosen = id;
     emit changed();
-    beginStart(id);
-}
-
-bool Models::hasRunningModels() const {
-    const QJsonObject models = m_status.value("models").toObject();
-    for (auto it = models.begin(); it != models.end(); ++it)
-        if (QStringList{"active", "activating"}.contains(it.value().toObject().value("unit").toString()))
-            return true;
-    return false;
-}
-
-void Models::beginStart(const QString &id, bool confirmStops) {
-    if (working())
-        return;
-    if (!m_memory.vram) {
-        run(startCommands(id));
-        return;
-    }
-    m_pendingStart = id;
-    m_pendingConfirmStops = confirmStops;
-    m_pendingTimer.start();
-    emit changed();
-    if (!m_vramCommand.isEmpty()) {
-        if (m_vramProcess.state() == QProcess::NotRunning)
-            pollVram();
-        else
-            m_reprobeVram = true;
-    }
-    if (hasRunningModels() && !m_command.isEmpty()) {
-        if (m_memoryProcess.state() == QProcess::NotRunning)
-            m_memoryProcess.start(m_command, {"memory", "--json"});
-        else
-            m_reprobeMemory = true;
-    }
-    finishPendingStart();
-}
-
-void Models::finishPendingStart() {
-    if (m_pendingStart.isEmpty()
-        || m_reprobeVram || m_reprobeMemory
-        || m_vramProcess.state() != QProcess::NotRunning
-        || m_memoryProcess.state() != QProcess::NotRunning)
-        return;
-    m_pendingTimer.stop();
-    const QString target = std::exchange(m_pendingStart, {});
-    const bool confirmStops = std::exchange(m_pendingConfirmStops, false);
-    const QList<QStringList> commands = startCommands(target);
-    if (!watching())
-        m_memory.held.clear();
-    if (confirmStops && commands.size() > 1) {
-        // Fresh VRAM shows another model must now be stopped first; surface the
-        // updated prompt instead of stopping it unannounced.
-        m_chosen.clear();
-        emit changed();
-        return;
-    }
-    run(commands);
-}
-
-QList<QStringList> Models::startCommands(const QString &id) const {
-    QList<QStringList> commands;
-    const QVariantMap row = m_library.value(id).toMap();
-    const QVariantList room = row.value("room").toList();
-    if (!room.isEmpty() && row.value("shortBy").toDouble() <= 0) {
-        // What's in the way, by how much it holds.
-        for (const QVariant &holder : room)
-            commands << QStringList{"stop", holder.toMap().value("id").toString()};
-    } else if (row.value("needs").toDouble() <= 0) {
-        // Without numbers, the engine's word: the one in use keeps running
-        // beside it, ready to switch back to, unless there's no room for
-        // both; a model blocked by text models stops them.
-        bool fits = true;
-        for (const QVariant &choice : m_found.choices)
-            if (choice.toMap().value("id").toString() == id)
-                fits = choice.toMap().value("fits").toBool();
-        if (!fits && id != m_found.id && (m_found.state == "ready" || m_found.state == "starting"))
-            commands << QStringList{"stop", m_found.id};
-        if (id == m_found.id && m_found.state == "blocked")
-            for (const QString &blocker : m_found.blockerIds)
-                commands << QStringList{"stop", blocker};
-    }
-    commands << QStringList{"start", id};
-    return commands;
+    run({"start", "--make-room", id});
 }
 
 void Models::setUp(const QString &id) {
     const QString state = m_library.value(id).toMap().value("state").toString();
     if (state == "offer" || state == "failed")
-        run({{"use", id, "--detach"}});
+        run({"use", id, "--detach"});
 }
 
 void Models::startModel(const QString &id) {
     if (working())
         return;
-    const bool confirmStops = m_library.value(id).toMap().value("fits").toBool();
+    const bool makeRoom = !m_library.value(id).toMap().value("fits").toBool();
+    const QStringList command = makeRoom ? QStringList{"start", "--make-room", id} : QStringList{"start", id};
     if (id == m_found.id) {
         if (m_found.state == "installed" || m_found.state == "blocked")
-            beginStart(id, confirmStops);
+            run(command);
     } else {
-        for (const QVariant &choice : m_found.choices) {
-            const QVariantMap row = choice.toMap();
-            if (row.value("id").toString() == id && row.value("running").toBool()) {
-                m_error.clear();
-                QSettings().setValue("model", id);
-                reload();
-                return;
-            }
-        }
         m_chosen = id;
         emit changed();
-        beginStart(id, confirmStops);
+        run(command);
     }
 }
 
 void Models::stop(const QString &id) {
     const QString state = m_library.value(id).toMap().value("state").toString();
     if (state == "running" || state == "starting")
-        run({{"stop", id}});
+        run({"stop", id});
 }
 
 void Models::update(const QString &id) {
     if (m_library.value(id).toMap().value("update").toBool())
-        run({{"update", "--detach", id}});
+        run({"update", "--detach", id});
 }
 
 void Models::remove(const QString &id) {
     const QString state = m_library.value(id).toMap().value("state").toString();
     if (state != "offer" && state != "unavailable" && state != "removing" && !state.isEmpty())
-        run({{"remove", id}});
+        run({"remove", id});
 }
 
 void Models::setWatching(bool watching) {
@@ -867,7 +738,10 @@ void Models::pollVram() {
 void Models::readMemory() {
     // What each running model holds now, measured only while the manager is
     // open; the rest of the time, what it took to load stands in.
-    const bool running = hasRunningModels();
+    bool running = false;
+    const QJsonObject models = m_status.value("models").toObject();
+    for (auto it = models.begin(); it != models.end(); ++it)
+        running = running || QStringList{"active", "activating"}.contains(it.value().toObject().value("unit").toString());
     if (!running)
         m_memory.held.clear();
     else if (watching() && !m_command.isEmpty() && m_memoryProcess.state() == QProcess::NotRunning)
@@ -895,7 +769,7 @@ void Models::updateLibrary() {
     }
 }
 
-void Models::run(const QList<QStringList> &commands) {
+void Models::run(const QStringList &arguments) {
     if (working())
         return;
     // Said rather than swallowed: a click that starts nothing looks broken.
@@ -906,17 +780,8 @@ void Models::run(const QList<QStringList> &commands) {
         return;
     }
     m_error.clear();
-    m_queue = commands;
-    runNext();
+    m_process.start(m_command, arguments);
     emit changed();
-}
-
-void Models::runNext() {
-    if (m_queue.isEmpty()) {
-        emit changed();
-        return;
-    }
-    m_process.start(m_command, m_queue.takeFirst());
 }
 
 void Models::reload() {

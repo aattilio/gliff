@@ -367,16 +367,15 @@ private slots:
                 {"z", QJsonObject{{"kind", "image"}, {"name", "Z"}, {"unit", "active"}, {"endpoint", "http://127.0.0.1:1/v1"}}}}}}).toJson());
         };
 
-        // With room for both, the one in use keeps running.
+        // Choosing a stopped model asks the engine to start it and make room if needed.
         status(true);
         {
             Models models(state, state + "/key", command);
             QCOMPARE(models.modelId(), QString("z"));
             models.choose("k");
             QTRY_VERIFY(!models.working());
-            QCOMPARE(asked(), QByteArrayList{"start k"});
+            QCOMPARE(asked(), QByteArrayList{"start --make-room k"});
         }
-        // Without it, the one in use makes way first.
         QFile::remove(dir.path() + "/asked");
         QSettings().remove("model");
         status(false);
@@ -385,7 +384,7 @@ private slots:
             QCOMPARE(models.modelId(), QString("z"));
             models.choose("k");
             QTRY_VERIFY(!models.working());
-            QCOMPARE(asked(), (QByteArrayList{"stop z", "start k"}));
+            QCOMPARE(asked(), QByteArrayList{"start --make-room k"});
         }
         QSettings().remove("model");
     }
@@ -444,7 +443,7 @@ private slots:
             QVERIFY(models.error().isEmpty());
             QFile asked(dir.path() + "/asked");
             QVERIFY(asked.open(QIODevice::ReadOnly));
-            QVERIFY(asked.readAll().split('\n').contains("start k"));
+            QVERIFY(asked.readAll().split('\n').contains("start --make-room k"));
         }
     }
 
@@ -657,7 +656,7 @@ private slots:
         QCOMPARE(models.blockers(), QStringList{"Qwen3.8 27B"});
         models.startModel("z");
         QTRY_VERIFY(!models.working());
-        QCOMPARE(asked(), (QByteArrayList{"stop qwen", "start z"}));
+        QCOMPARE(asked(), QByteArrayList{"start --make-room z"});
 
         // With room to spare, it simply starts.
         QFile::remove(dir.path() + "/asked");
@@ -705,50 +704,6 @@ private slots:
         models.readMemory();
         QTRY_COMPARE(models.memoryFree(), 23.5);
         QVERIFY(models.library().value("ace").toMap().value("fits").toBool());
-        QSettings().remove("model");
-    }
-
-    void switchingOnDiscreteGpuRefreshesVramAndHoldsBeforeStopping() {
-        QTemporaryDir dir;
-        const QString state = dir.path() + "/state";
-        QDir().mkpath(state);
-        // status.json still carries pre-generation free VRAM (16.0 GiB), initial live probe
-        // reads 15.4 GiB, then live VRAM drops to 4.7 GiB after flux2 (8.1) and z-image (10.7)
-        // lazily load weights while idle ace holds 0 GiB VRAM despite its 8 GiB catalog peak.
-        write(state + "/status.json", q("{'ram_total_gib': 125.2, 'vram_total_gib': 23.9, 'vram_free_gib': 16.0, 'vram_device': 'GPU-1111', 'models': {"
-                                        "'flux2': {'kind': 'image', 'memory_kind': 'vram', 'name': 'FLUX.2', 'unit': 'active', 'observed': {'gpu_used_gib': 12}},"
-                                        "'z': {'kind': 'image', 'memory_kind': 'vram', 'name': 'Z-Image', 'unit': 'active', 'observed': {'gpu_used_gib': 15}},"
-                                        "'ace': {'kind': 'music', 'memory_kind': 'vram', 'name': 'ACE-Step', 'unit': 'active', 'observed': {'gpu_used_gib': 8}},"
-                                        "'h3': {'kind': 'video', 'memory_kind': 'vram', 'name': 'MiniMax H3', 'unit': 'inactive', 'fits': false, 'fit_reason': 'Not enough memory'}}}"));
-        write(state + "/list.json", q("[ {'id': 'flux2', 'kind': 'image', 'available': true, 'memory_gib': 12, 'memory_kind': 'vram'},"
-                                      "{'id': 'z', 'kind': 'image', 'available': true, 'memory_gib': 15, 'memory_kind': 'vram'},"
-                                      "{'id': 'ace', 'kind': 'music', 'available': true, 'memory_gib': 8, 'memory_kind': 'vram'},"
-                                      "{'id': 'h3', 'kind': 'video', 'available': true, 'memory_gib': 21.8, 'memory_kind': 'vram'}]"));
-        const QString fakeSmi = dir.path() + "/nvidia-smi";
-        write(fakeSmi, "#!/bin/sh\necho '24463, 15770'\n");
-        QFile::setPermissions(fakeSmi, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
-        const QString command = dir.path() + "/engine";
-        write(command, "#!/bin/sh\nif [ \"$1\" = memory ]; then echo '{\"flux2\": 8.1, \"z\": 10.7, \"ace\": 0.0}'; exit 0; fi\necho \"$@\" >> '" + dir.path().toUtf8() + "/asked'\n");
-        QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
-        const auto asked = [&] {
-            QFile file(dir.path() + "/asked");
-            QByteArrayList lines = file.open(QIODevice::ReadOnly) ? file.readAll().split('\n') : QByteArrayList();
-            lines.removeAll("");
-            lines.removeAll("refresh --quiet");
-            lines.removeIf([](const QByteArray &line) { return line.startsWith("hold "); });
-            return lines;
-        };
-
-        Models models(state, state + "/key", command);
-        models.setVramCommand(fakeSmi);
-        QTRY_COMPARE(models.memoryFree(), 15.4);
-
-        // Live VRAM drops to 4.7 GiB after generation; switching to h3 must stop z and flux2
-        // (ignoring idle ace holding 0 GiB) before starting h3.
-        write(fakeSmi, "#!/bin/sh\necho '24463, 4813'\n");
-        models.choose("h3");
-        QTRY_VERIFY(!models.working());
-        QCOMPARE(asked(), (QByteArrayList{"stop z", "stop flux2", "start h3"}));
         QSettings().remove("model");
     }
 
