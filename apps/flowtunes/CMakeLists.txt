@@ -14,7 +14,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 D
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
 file(GLOB flowtunes_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
-list(REMOVE_ITEM flowtunes_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
+list(REMOVE_ITEM flowtunes_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 add_library(flowtunes_core STATIC ${flowtunes_sources})
 target_include_directories(flowtunes_core PUBLIC src)
 target_link_libraries(flowtunes_core PUBLIC

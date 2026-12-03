@@ -17,7 +17,7 @@ find_package(Qt6 REQUIRED COMPONENTS
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
 file(GLOB omawrite_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
-list(REMOVE_ITEM omawrite_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
+list(REMOVE_ITEM omawrite_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 add_library(omawrite_core STATIC ${omawrite_sources})
 target_include_directories(omawrite_core PUBLIC src)
 target_link_libraries(omawrite_core PUBLIC

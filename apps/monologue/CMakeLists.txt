@@ -17,7 +17,7 @@ pkg_check_modules(TURBOJPEG REQUIRED IMPORTED_TARGET libturbojpeg)
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
 file(GLOB monologue_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
-list(REMOVE_ITEM monologue_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
+list(REMOVE_ITEM monologue_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 add_library(monologue_core STATIC ${monologue_sources})
 target_include_directories(monologue_core PUBLIC src)
 target_link_libraries(monologue_core PUBLIC

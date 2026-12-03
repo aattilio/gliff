@@ -14,7 +14,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 DBus Netw
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
 file(GLOB plain_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
-list(REMOVE_ITEM plain_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
+list(REMOVE_ITEM plain_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 add_library(plain_core STATIC ${plain_sources})
 target_include_directories(plain_core PUBLIC src)
 target_link_libraries(plain_core PUBLIC

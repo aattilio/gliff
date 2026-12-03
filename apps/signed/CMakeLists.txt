@@ -18,7 +18,7 @@ pkg_check_modules(QPDF REQUIRED IMPORTED_TARGET libqpdf)
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
 file(GLOB signed_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
-list(REMOVE_ITEM signed_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
+list(REMOVE_ITEM signed_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 add_library(signed_core STATIC ${signed_sources})
 target_include_directories(signed_core PUBLIC src)
 target_link_libraries(signed_core PUBLIC
@@ -39,5 +39,5 @@ set_tests_properties(signed_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscre
 # display. python3 is found when the tests run, so building needs none and a
 # missing one fails the run rather than skipping these.
 add_test(NAME cli_tests
-  COMMAND python3 -m unittest discover -s ${CMAKE_SOURCE_DIR}/tests -p "test_*.py")
+  COMMAND python3 -m unittest discover -s ${CMAKE_CURRENT_SOURCE_DIR}/tests -p "test_*.py")
 set_tests_properties(cli_tests PROPERTIES ENVIRONMENT SIGNED=$<TARGET_FILE:signed>)

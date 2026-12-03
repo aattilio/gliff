@@ -36,7 +36,7 @@ find_package(ZLIB REQUIRED)
 # Everything but main.cpp, shared by the app and the tests, so a new source
 # file in src/ needs no line here.
 file(GLOB folio_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
-list(REMOVE_ITEM folio_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
+list(REMOVE_ITEM folio_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 add_library(folio_core STATIC ${folio_sources})
 target_include_directories(folio_core PUBLIC src)
 target_link_libraries(folio_core PUBLIC
@@ -59,8 +59,8 @@ target_compile_options(folio_core PUBLIC -Wall -Wextra)
 # builds without optional Qt modules still succeed.
 file(GLOB folio_qml_files CONFIGURE_DEPENDS src/*.qml src/*.js)
 set(folio_optional_qml
-  ${CMAKE_SOURCE_DIR}/src/PdfPreview.qml
-  ${CMAKE_SOURCE_DIR}/src/MediaPreview.qml
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/PdfPreview.qml
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/MediaPreview.qml
 )
 list(REMOVE_ITEM folio_qml_files ${folio_optional_qml})
 foreach(f IN LISTS folio_qml_files folio_optional_qml)
@@ -105,7 +105,7 @@ if(BUILD_TESTING)
     # for fast parallel builds.
     target_compile_options(${ARG_NAME} PRIVATE $<$<NOT:$<CONFIG:Debug>>:-O1>)
     # The bundled plugins, which the tests run against stubs.
-    target_compile_definitions(${ARG_NAME} PRIVATE FOLIO_PLUGINS="${CMAKE_SOURCE_DIR}/plugins")
+    target_compile_definitions(${ARG_NAME} PRIVATE FOLIO_PLUGINS="${CMAKE_CURRENT_SOURCE_DIR}/plugins")
     add_test(NAME ${ARG_NAME} COMMAND ${ARG_NAME})
     set_tests_properties(${ARG_NAME} PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
   endfunction()

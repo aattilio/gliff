@@ -14,7 +14,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 DBus Test
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
 file(GLOB omacalc_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
-list(REMOVE_ITEM omacalc_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
+list(REMOVE_ITEM omacalc_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 add_library(omacalc_core STATIC ${omacalc_sources})
 target_include_directories(omacalc_core PUBLIC src)
 target_link_libraries(omacalc_core PUBLIC

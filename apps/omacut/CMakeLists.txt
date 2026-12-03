@@ -14,7 +14,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Multimedi
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
 file(GLOB omacut_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
-list(REMOVE_ITEM omacut_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
+list(REMOVE_ITEM omacut_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 add_library(omacut_core STATIC ${omacut_sources})
 target_include_directories(omacut_core PUBLIC src)
 target_link_libraries(omacut_core PUBLIC

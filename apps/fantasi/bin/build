@@ -1,7 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
-root="$(cd "$(dirname "$0")/.." && pwd)"
+app_root="$(cd "$(dirname "$0")/.." && pwd)"
+repo_root="$(cd "$app_root/../.." && pwd)"
+app="$(basename "$app_root")"
+build_dir="$repo_root/build/$app"
 
 # pacman -T prints only the packages that aren't installed, so this is quiet once they all are.
 packages=(cmake gcc make qt6-base qt6-declarative qt6-shadertools)
@@ -13,5 +16,5 @@ if command -v pacman >/dev/null; then
   fi
 fi
 
-cmake -S "$root" -B "$root/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
-cmake --build "$root/build" -j"$(nproc)"
+cmake -S "$repo_root" -B "$build_dir" -DCMAKE_BUILD_TYPE=Release -DOMARCHY_APP="$app" >/dev/null
+cmake --build "$build_dir" -j"$(nproc)"

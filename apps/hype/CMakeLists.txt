@@ -17,7 +17,7 @@ add_compile_definitions(QT_NO_EXCEPTIONS)
 # A Qt from Qt's installer unpacked under build/qt/ wins over an older system
 # Qt, newest first, unless CMAKE_PREFIX_PATH picks another.
 if(NOT CMAKE_PREFIX_PATH AND NOT DEFINED ENV{CMAKE_PREFIX_PATH})
-  file(GLOB bundled_qt LIST_DIRECTORIES true ${CMAKE_SOURCE_DIR}/build/qt/*/gcc_64)
+  file(GLOB bundled_qt LIST_DIRECTORIES true ${CMAKE_CURRENT_SOURCE_DIR}/build/qt/*/gcc_64)
   list(SORT bundled_qt COMPARE NATURAL ORDER DESCENDING)
   set(CMAKE_PREFIX_PATH ${bundled_qt})
 endif()
@@ -31,7 +31,7 @@ find_package(ZLIB REQUIRED)
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
 file(GLOB hype_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
-list(REMOVE_ITEM hype_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
+list(REMOVE_ITEM hype_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 add_library(hype_core STATIC ${hype_sources})
 target_include_directories(hype_core PUBLIC src)
 target_link_libraries(hype_core PUBLIC
@@ -84,7 +84,7 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
   add_test(NAME hype_commands
     COMMAND ${Python3_EXECUTABLE} -m unittest test_cli test_export test_shutdown
-    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests)
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 else()
   add_test(NAME hype_commands COMMAND sh -c "echo 'hype_commands needs Python 3' >&2; exit 1")
 endif()

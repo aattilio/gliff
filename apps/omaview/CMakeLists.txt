@@ -32,7 +32,7 @@ add_custom_command(OUTPUT ${idle_code}
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
 file(GLOB omaview_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
-list(REMOVE_ITEM omaview_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
+list(REMOVE_ITEM omaview_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 add_library(omaview_core STATIC ${omaview_sources} ${idle_header} ${idle_code})
 target_include_directories(omaview_core PUBLIC src ${CMAKE_BINARY_DIR})
 target_link_libraries(omaview_core PUBLIC
@@ -57,7 +57,7 @@ set_tests_properties(ui_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 # The command line is tested as an agent uses it: the built binary, no display.
 add_test(NAME cli_tests
-  COMMAND python3 -m unittest discover -s ${CMAKE_SOURCE_DIR}/tests -p "test_*.py")
+  COMMAND python3 -m unittest discover -s ${CMAKE_CURRENT_SOURCE_DIR}/tests -p "test_*.py")
 set_tests_properties(cli_tests PROPERTIES ENVIRONMENT OMAVIEW=$<TARGET_FILE:omaview>)
 
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
