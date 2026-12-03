@@ -16,7 +16,9 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 DBus Test
 file(GLOB omacalc_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
 list(REMOVE_ITEM omacalc_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 add_library(omacalc_core STATIC ${omacalc_sources})
-target_include_directories(omacalc_core PUBLIC src)
+target_sources(omacalc_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../common/omarchytextscale.cpp
+                                    ${CMAKE_CURRENT_SOURCE_DIR}/../../common/omarchytextscale.h)
+target_include_directories(omacalc_core PUBLIC src ${CMAKE_CURRENT_SOURCE_DIR}/../../common)
 target_link_libraries(omacalc_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus)
 target_compile_options(omacalc_core PUBLIC -Wall -Wextra)

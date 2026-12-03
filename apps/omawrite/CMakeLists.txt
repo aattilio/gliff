@@ -19,7 +19,9 @@ find_package(Qt6 REQUIRED COMPONENTS
 file(GLOB omawrite_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
 list(REMOVE_ITEM omawrite_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 add_library(omawrite_core STATIC ${omawrite_sources})
-target_include_directories(omawrite_core PUBLIC src)
+target_sources(omawrite_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../common/omarchytextscale.cpp
+                                     ${CMAKE_CURRENT_SOURCE_DIR}/../../common/omarchytextscale.h)
+target_include_directories(omawrite_core PUBLIC src ${CMAKE_CURRENT_SOURCE_DIR}/../../common)
 target_link_libraries(omawrite_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Widgets Qt6::PrintSupport
   Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus)
