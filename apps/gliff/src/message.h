@@ -307,3 +307,5 @@ void validateProtocolPayload(const ProtocolMessage& message,
 }  // namespace gliff
 
 Q_DECLARE_METATYPE(gliff::ProtocolMessage)
+Q_DECLARE_METATYPE(gliff::ClientControl)
+Q_DECLARE_METATYPE(gliff::ClipboardMessage)

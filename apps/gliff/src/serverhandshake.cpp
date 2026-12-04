@@ -11,6 +11,8 @@ ServerHandshake::ServerHandshake(FramedConnection* connection, QObject* parent)
   if (!connection) {
     throw std::invalid_argument("ServerHandshake requires a FramedConnection");
   }
+  qRegisterMetaType<ClientControl>();
+  qRegisterMetaType<ClipboardMessage>();
   connect(connection, &FramedConnection::messageReceived, this,
           &ServerHandshake::receiveMessage);
   connect(connection, &FramedConnection::payloadChunk, this,
@@ -88,7 +90,19 @@ void ServerHandshake::receiveMessage(ProtocolMessage message,
     fail(QStringLiteral("unexpected second Gliff client hello"), kErrorSetup);
     return;
   }
-  emit clientMessageReceived(std::move(message), payloadLength);
+  try {
+    if (const auto control = parseClientControl(message)) {
+      emit clientControlReceived(*control);
+    } else if (const auto clipboard =
+                   parseClipboardMessage(MessageDirection::Client, message)) {
+      emit clipboardMessageReceived(*clipboard);
+    } else {
+      fail(QStringLiteral("unsupported Gliff client message"), kErrorSetup);
+      return;
+    }
+  } catch (const std::exception& error) {
+    fail(QString::fromUtf8(error.what()), kErrorSetup);
+  }
 }
 
 void ServerHandshake::receivePayload(QByteArray bytes,
