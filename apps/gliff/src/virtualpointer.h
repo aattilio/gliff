@@ -23,6 +23,7 @@ class VirtualPointer final {
   void setExtent(quint32 width, quint32 height);
   void motion(double x, double y);
   void button(quint32 code, bool pressed);
+  void releaseAll();
   void axis(PointerAxis axis, double value,
             std::optional<qint32> discrete = std::nullopt, bool stop = false);
 
