@@ -21,6 +21,7 @@ namespace {
 
 constexpr int kIpcTimeoutMs = 5000;
 constexpr qsizetype kMaxResponseBytes = 8 * 1024 * 1024;
+constexpr qsizetype kMaxEventLineBytes = 64 * 1024;
 
 QString runtimeDirectory() {
   const QString configured = qEnvironmentVariable("XDG_RUNTIME_DIR");
@@ -152,6 +153,10 @@ QString HyprInstance::signature() const { return m_signature; }
 
 QString HyprInstance::socketPath() const {
   return QDir(m_directory).filePath(QStringLiteral(".socket.sock"));
+}
+
+QString HyprInstance::eventSocketPath() const {
+  return QDir(m_directory).filePath(QStringLiteral(".socket2.sock"));
 }
 
 QString HyprInstance::waylandDisplay() const {
@@ -318,6 +323,86 @@ void HyprInstance::dispatchWithLuaFallback(const QString& legacy, const QString&
       dispatch(QStringLiteral("dispatch ") + lua);
     }
   }
+}
+
+HyprEventWatcher::HyprEventWatcher(const HyprInstance& instance, QObject* parent)
+    : QObject(parent), m_socketPath(instance.eventSocketPath()),
+      m_socket(new QLocalSocket(this)) {
+  connect(m_socket, &QLocalSocket::readyRead, this, &HyprEventWatcher::readEvents);
+  connect(m_socket, &QLocalSocket::connected, this, [this] {
+    m_pending.clear();
+    emit connected();
+  });
+  connect(m_socket, &QLocalSocket::disconnected, this, [this] {
+    emit disconnected();
+    scheduleReconnect();
+  });
+  connect(m_socket, &QLocalSocket::errorOccurred, this, [this](QLocalSocket::LocalSocketError) {
+    emit errorOccurred(m_socket->errorString());
+    scheduleReconnect();
+  });
+}
+
+void HyprEventWatcher::start() {
+  if (m_started) {
+    return;
+  }
+  m_started = true;
+  connectToEvents();
+}
+
+void HyprEventWatcher::stop() {
+  m_started = false;
+  m_pending.clear();
+  m_socket->abort();
+}
+
+void HyprEventWatcher::readEvents() {
+  m_pending += m_socket->readAll();
+  while (true) {
+    const qsizetype newline = m_pending.indexOf('\n');
+    if (newline < 0) {
+      if (m_pending.size() > kMaxEventLineBytes) {
+        m_pending.clear();
+        emit errorOccurred(QStringLiteral("Hyprland event line exceeds 64 KiB"));
+        m_socket->abort();
+      }
+      return;
+    }
+    if (newline > kMaxEventLineBytes) {
+      m_pending.remove(0, newline + 1);
+      emit errorOccurred(QStringLiteral("Hyprland event line exceeds 64 KiB"));
+      continue;
+    }
+    const QByteArray line = m_pending.left(newline).trimmed();
+    m_pending.remove(0, newline + 1);
+    const qsizetype separator = line.indexOf(">>");
+    if (separator <= 0) {
+      emit errorOccurred(QStringLiteral("Malformed Hyprland event line"));
+      continue;
+    }
+    emit eventReceived(QString::fromUtf8(line.first(separator)),
+                       QString::fromUtf8(line.mid(separator + 2)));
+  }
+}
+
+void HyprEventWatcher::scheduleReconnect() {
+  if (!m_started || m_reconnectScheduled ||
+      m_socket->state() != QLocalSocket::UnconnectedState) {
+    return;
+  }
+  m_reconnectScheduled = true;
+  QTimer::singleShot(1000, this, [this] {
+    m_reconnectScheduled = false;
+    connectToEvents();
+  });
+}
+
+void HyprEventWatcher::connectToEvents() {
+  if (!m_started || m_socket->state() != QLocalSocket::UnconnectedState) {
+    return;
+  }
+  m_socket->connectToServer(m_socketPath);
 }
 
 std::pair<quint32, quint32> cleanMode(quint32 width, quint32 height, float scale) {
