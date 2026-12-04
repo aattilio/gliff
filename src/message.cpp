@@ -22,6 +22,17 @@ quint32 requiredU32(const QCborValue& value, const char* field) {
   return static_cast<quint32>(number);
 }
 
+quint64 requiredU64(const QCborValue& value, const char* field) {
+  if (!value.isInteger()) {
+    throw std::invalid_argument(std::string("invalid Gliff ") + field);
+  }
+  const qint64 number = value.toInteger(-1);
+  if (number < 0) {
+    throw std::invalid_argument(std::string("out of range Gliff ") + field);
+  }
+  return static_cast<quint64>(number);
+}
+
 QStringList parseStrings(const QCborValue& value, const char* field) {
   if (!value.isArray()) {
     throw std::invalid_argument(std::string("invalid Gliff ") + field);
@@ -41,6 +52,32 @@ qint64 cborInteger(quint64 value, const char* field) {
     throw std::out_of_range(std::string("Gliff ") + field + " exceeds CBOR integer range");
   }
   return static_cast<qint64>(value);
+}
+
+qint32 requiredI32(const QCborValue& value, const char* field) {
+  if (!value.isInteger()) {
+    throw std::invalid_argument(std::string("invalid Gliff ") + field);
+  }
+  const qint64 number = value.toInteger();
+  if (number < std::numeric_limits<qint32>::min() ||
+      number > std::numeric_limits<qint32>::max()) {
+    throw std::invalid_argument(std::string("out of range Gliff ") + field);
+  }
+  return static_cast<qint32>(number);
+}
+
+bool requiredBool(const QCborValue& value, const char* field) {
+  if (!value.isBool()) {
+    throw std::invalid_argument(std::string("invalid Gliff ") + field);
+  }
+  return value.toBool();
+}
+
+double requiredDouble(const QCborValue& value, const char* field) {
+  if (!value.isDouble() || !std::isfinite(value.toDouble())) {
+    throw std::invalid_argument(std::string("invalid Gliff ") + field);
+  }
+  return value.toDouble();
 }
 
 }  // namespace
@@ -231,6 +268,111 @@ std::optional<ServerHelloAck> parseServerHelloAck(const ProtocolMessage& message
   }
   ack.features = parseStrings(message.fields.at(3), "server features");
   return ack;
+}
+
+std::optional<StreamConfig> parseServerStreamConfig(
+    const ProtocolMessage& message) {
+  if (message.variant != static_cast<quint64>(ServerMessageType::StreamConfig)) {
+    return std::nullopt;
+  }
+  if (message.fields.size() < 11) {
+    throw std::invalid_argument("malformed Gliff stream configuration");
+  }
+  const auto codec = requiredU32(message.fields.at(0), "stream codec");
+  const auto chroma = requiredU32(message.fields.at(1), "stream chroma mode");
+  if (codec > static_cast<quint32>(Codec::Av1) ||
+      chroma > static_cast<quint32>(ChromaMode::Single420)) {
+    throw std::invalid_argument("unknown Gliff stream codec or chroma mode");
+  }
+  StreamConfig config;
+  config.codec = static_cast<Codec>(codec);
+  config.chroma = static_cast<ChromaMode>(chroma);
+  const auto pipeline = message.fields.at(2);
+  if (!pipeline.isNull()) {
+    const auto id = requiredU32(pipeline, "video pipeline");
+    if (id > static_cast<quint32>(VideoPipeline::Cpu)) {
+      throw std::invalid_argument("unknown Gliff video pipeline");
+    }
+    config.pipeline = static_cast<VideoPipeline>(id);
+  }
+  config.width = requiredU32(message.fields.at(3), "stream width");
+  config.height = requiredU32(message.fields.at(4), "stream height");
+  config.scaleMilli = requiredU32(message.fields.at(5), "stream scale");
+  if (!message.fields.at(6).isByteArray()) {
+    throw std::invalid_argument("invalid Gliff stream extradata");
+  }
+  config.extradata = message.fields.at(6).toByteArray();
+  const auto auxiliary = message.fields.at(7);
+  if (!auxiliary.isNull()) {
+    if (!auxiliary.isByteArray()) {
+      throw std::invalid_argument("invalid Gliff auxiliary stream extradata");
+    }
+    config.auxExtradata = auxiliary.toByteArray();
+  }
+  config.viewWidth = requiredU32(message.fields.at(8), "stream view width");
+  config.viewHeight = requiredU32(message.fields.at(9), "stream view height");
+  config.fpsCap = requiredU32(message.fields.at(10), "stream frame rate cap");
+  return config;
+}
+
+std::optional<VideoFrameInfo> parseServerVideoFrame(
+    const ProtocolMessage& message) {
+  if (message.variant != static_cast<quint64>(ServerMessageType::VideoFrame)) {
+    return std::nullopt;
+  }
+  if (message.fields.size() < 6 || !message.fields.at(3).isArray()) {
+    throw std::invalid_argument("malformed Gliff video frame");
+  }
+  VideoFrameInfo frame;
+  frame.frameId = requiredU64(message.fields.at(0), "frame id");
+  frame.ptsUs = requiredU64(message.fields.at(1), "frame presentation timestamp");
+  frame.keyframe = requiredBool(message.fields.at(2), "keyframe flag");
+  for (const auto& value : message.fields.at(3).toArray()) {
+    if (!value.isArray()) {
+      throw std::invalid_argument("malformed Gliff frame damage rectangle");
+    }
+    const auto rect = value.toArray();
+    if (rect.size() < 4) {
+      throw std::invalid_argument("incomplete Gliff frame damage rectangle");
+    }
+    frame.damage.push_back({requiredI32(rect.at(0), "damage x"),
+                            requiredI32(rect.at(1), "damage y"),
+                            requiredI32(rect.at(2), "damage width"),
+                            requiredI32(rect.at(3), "damage height")});
+  }
+  frame.dataLength = requiredU32(message.fields.at(4), "frame data length");
+  frame.auxiliaryLength = requiredU32(message.fields.at(5), "auxiliary frame data length");
+  return frame;
+}
+
+std::optional<CursorShapeInfo> parseServerCursorShape(
+    const ProtocolMessage& message) {
+  if (message.variant != static_cast<quint64>(ServerMessageType::CursorShape)) {
+    return std::nullopt;
+  }
+  if (message.fields.size() < 6) {
+    throw std::invalid_argument("malformed Gliff cursor shape");
+  }
+  return CursorShapeInfo{requiredU32(message.fields.at(0), "cursor id"),
+                         requiredU32(message.fields.at(1), "cursor width"),
+                         requiredU32(message.fields.at(2), "cursor height"),
+                         requiredI32(message.fields.at(3), "cursor hotspot x"),
+                         requiredI32(message.fields.at(4), "cursor hotspot y"),
+                         requiredU32(message.fields.at(5), "cursor image length")};
+}
+
+std::optional<CursorPositionInfo> parseServerCursorPosition(
+    const ProtocolMessage& message) {
+  if (message.variant != static_cast<quint64>(ServerMessageType::CursorPos)) {
+    return std::nullopt;
+  }
+  if (message.fields.size() < 4) {
+    throw std::invalid_argument("malformed Gliff cursor position");
+  }
+  return CursorPositionInfo{requiredDouble(message.fields.at(0), "cursor x"),
+                            requiredDouble(message.fields.at(1), "cursor y"),
+                            requiredU32(message.fields.at(2), "cursor shape id"),
+                            requiredBool(message.fields.at(3), "cursor visibility")};
 }
 
 ProtocolMessage makeServerHelloAck(const SessionInfo& session,
