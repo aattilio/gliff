@@ -1,3 +1,5 @@
+find_package(Qt6 REQUIRED COMPONENTS Core)
+
 add_library(gliff-proto STATIC
   src/chroma.cpp
   src/chroma.h
@@ -5,10 +7,13 @@ add_library(gliff-proto STATIC
   src/color.h
   src/frame.cpp
   src/frame.h
+  src/message.cpp
+  src/message.h
 )
 target_compile_features(gliff-proto PUBLIC cxx_std_20)
 target_include_directories(gliff-proto PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(gliff-proto PUBLIC Qt6::Core)
 target_compile_options(gliff-proto PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 install(TARGETS gliff-proto ARCHIVE DESTINATION lib)
-install(FILES src/chroma.h src/color.h src/frame.h DESTINATION include/gliff)
+install(FILES src/chroma.h src/color.h src/frame.h src/message.h DESTINATION include/gliff)
