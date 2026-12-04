@@ -351,4 +351,22 @@ std::pair<quint32, quint32> cleanMode(quint32 width, quint32 height, float scale
   return {fit(width), fit(height)};
 }
 
+std::pair<quint32, quint32> headlessTarget(quint32 width, quint32 height,
+                                           float scale) {
+  if (width == 0 || height == 0) {
+    throw std::invalid_argument("headless output dimensions must be nonzero");
+  }
+  constexpr double maxSide = 4096.0;
+  constexpr double maxPixels = 3840.0 * 2160.0;
+  const double w = width;
+  const double h = height;
+  const double fit = std::min({maxSide / w, maxSide / h,
+                               std::sqrt(maxPixels / (w * h)), 1.0});
+  const auto cappedWidth = std::clamp(static_cast<quint32>(w * fit), 320U,
+                                      static_cast<quint32>(maxSide)) & ~1U;
+  const auto cappedHeight = std::clamp(static_cast<quint32>(h * fit), 240U,
+                                       static_cast<quint32>(maxSide)) & ~1U;
+  return cleanMode(cappedWidth, cappedHeight, scale);
+}
+
 }  // namespace gliff
