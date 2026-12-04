@@ -2,11 +2,13 @@
 
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QLocalSocket>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QThread>
 #include <QTimer>
 
 #include <algorithm>
@@ -49,6 +51,71 @@ void requireIdentifier(const QString& value, const char* label) {
   if (!validIdentifier(value)) {
     throw std::invalid_argument(std::string("invalid Hyprland ") + label);
   }
+}
+
+bool waitForConnection(HyprEventWatcher& watcher, int timeoutMs,
+                       QString& errorMessage) {
+  if (watcher.isConnected()) {
+    return true;
+  }
+  QEventLoop loop;
+  QTimer timeout;
+  timeout.setSingleShot(true);
+  QObject::connect(&watcher, &HyprEventWatcher::connected, &loop,
+                   [&loop, &errorMessage] {
+                     errorMessage.clear();
+                     loop.quit();
+                   });
+  QObject::connect(&watcher, &HyprEventWatcher::errorOccurred, &loop,
+                   [&errorMessage](const QString& message) {
+                     errorMessage = message;
+                   });
+  QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+  watcher.start();
+  timeout.start(timeoutMs);
+  if (!watcher.isConnected() && errorMessage.isEmpty()) {
+    loop.exec();
+  }
+  return watcher.isConnected();
+}
+
+bool waitForHeadlessOutput(HyprEventWatcher& watcher, const QString& name,
+                           int timeoutMs, QString& errorMessage,
+                           const std::function<void()>& trigger) {
+  QEventLoop loop;
+  QTimer timeout;
+  timeout.setSingleShot(true);
+  bool found = false;
+  const auto eventConnection = QObject::connect(
+      &watcher, &HyprEventWatcher::eventReceived, &loop,
+      [&loop, &found, &name](const QString& eventName, const QString& payload) {
+        if (eventName == QStringLiteral("monitoradded") && payload == name) {
+          found = true;
+        } else if (eventName == QStringLiteral("monitoraddedv2") &&
+                   payload.section(QLatin1Char(','), 1, 1) == name) {
+          found = true;
+        }
+        if (found) {
+          loop.quit();
+        }
+      });
+  QObject::connect(&watcher, &HyprEventWatcher::errorOccurred, &loop,
+                   [&errorMessage](const QString& message) {
+                     errorMessage = message;
+                   });
+  QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+  timeout.start(timeoutMs);
+  QTimer::singleShot(0, &loop, [&loop, &errorMessage, &trigger] {
+    try {
+      trigger();
+    } catch (const std::exception& error) {
+      errorMessage = QString::fromUtf8(error.what());
+      loop.quit();
+    }
+  });
+  loop.exec();
+  QObject::disconnect(eventConnection);
+  return found;
 }
 
 template <typename T>
@@ -357,6 +424,10 @@ void HyprEventWatcher::stop() {
   m_socket->abort();
 }
 
+bool HyprEventWatcher::isConnected() const {
+  return m_socket->state() == QLocalSocket::ConnectedState;
+}
+
 void HyprEventWatcher::readEvents() {
   m_pending += m_socket->readAll();
   while (true) {
@@ -403,6 +474,103 @@ void HyprEventWatcher::connectToEvents() {
     return;
   }
   m_socket->connectToServer(m_socketPath);
+}
+
+HeadlessOutput::HeadlessOutput(const HyprInstance& instance, QString name,
+                               quint32 width, quint32 height, float scale,
+                               int timeoutMs)
+    : m_instance(instance), m_name(std::move(name)) {
+  requireIdentifier(m_name, "output name");
+  if (timeoutMs <= 0) {
+    throw std::invalid_argument("headless output timeout must be positive");
+  }
+
+  HyprEventWatcher watcher(m_instance);
+  QString errorMessage;
+  if (!waitForConnection(watcher, timeoutMs, errorMessage)) {
+    const QString reason = errorMessage.isEmpty()
+                               ? QStringLiteral("timed out connecting to Hyprland events")
+                               : errorMessage;
+    throw std::runtime_error(reason.toStdString());
+  }
+
+  try {
+    const bool outputAdded = waitForHeadlessOutput(
+        watcher, m_name, timeoutMs, errorMessage, [this] {
+          m_instance.createHeadlessOutput(m_name);
+          m_created = true;
+        });
+    if (!outputAdded) {
+      const QString reason = errorMessage.isEmpty()
+                                 ? QStringLiteral("timed out waiting for headless output %1")
+                                       .arg(m_name)
+                                 : errorMessage;
+      throw std::runtime_error(reason.toStdString());
+    }
+    const auto target = headlessTarget(width, height, scale);
+    m_instance.setMonitorMode(m_name, target.first, target.second, 60, scale);
+    m_monitor = waitForMode(target.first, target.second);
+  } catch (...) {
+    try {
+      if (m_created) {
+        m_instance.removeOutput(m_name);
+      }
+    } catch (...) {
+    }
+    m_created = false;
+    throw;
+  }
+}
+
+HeadlessOutput::~HeadlessOutput() {
+  if (!m_created) {
+    return;
+  }
+  try {
+    m_instance.removeOutput(m_name);
+  } catch (...) {
+  }
+}
+
+QString HeadlessOutput::name() const { return m_name; }
+
+HyprMonitor HeadlessOutput::monitor() const { return m_monitor; }
+
+HyprMonitor HeadlessOutput::resize(quint32 width, quint32 height, float scale) {
+  const auto target = headlessTarget(width, height, scale);
+  m_instance.setMonitorMode(m_name, target.first, target.second, 60, scale);
+  m_monitor = waitForMode(target.first, target.second);
+  return m_monitor;
+}
+
+HyprMonitor HeadlessOutput::readMonitor() const {
+  const auto allMonitors = m_instance.monitors();
+  const auto found = std::find_if(allMonitors.cbegin(), allMonitors.cend(),
+                                  [this](const HyprMonitor& monitor) {
+                                    return monitor.name == m_name;
+                                  });
+  if (found == allMonitors.cend()) {
+    throw std::runtime_error(("Hyprland has not reported output " +
+                              m_name.toStdString()));
+  }
+  return *found;
+}
+
+HyprMonitor HeadlessOutput::waitForMode(quint32 width, quint32 height) {
+  // Hyprland's event socket reports monitor additions and removals, but no
+  // mode-applied event. Bound this fallback to the compositor's async apply.
+  std::optional<HyprMonitor> latest;
+  for (int attempt = 0; attempt < 10; ++attempt) {
+    QThread::msleep(50);
+    latest = readMonitor();
+    if (latest->width == width && latest->height == height) {
+      return *latest;
+    }
+  }
+  if (!latest || latest->disabled) {
+    throw std::runtime_error("Hyprland did not apply a usable headless output mode");
+  }
+  return *latest;
 }
 
 std::pair<quint32, quint32> cleanMode(quint32 width, quint32 height, float scale) {

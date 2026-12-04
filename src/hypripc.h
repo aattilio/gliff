@@ -80,6 +80,7 @@ class HyprEventWatcher final : public QObject {
   explicit HyprEventWatcher(const HyprInstance& instance, QObject* parent = nullptr);
   void start();
   void stop();
+  [[nodiscard]] bool isConnected() const;
 
  signals:
   void eventReceived(QString name, QString payload);
@@ -99,6 +100,32 @@ class HyprEventWatcher final : public QObject {
   QByteArray m_pending;
   bool m_started = false;
   bool m_reconnectScheduled = false;
+};
+
+// Owns a Hyprland headless output for the lifetime of a Gliff session.
+// Construct and resize it from a worker thread; these operations wait for IPC.
+class HeadlessOutput final {
+ public:
+  HeadlessOutput(const HyprInstance& instance, QString name, quint32 width,
+                 quint32 height, float scale = 1.0F,
+                 int timeoutMs = 10000);
+  ~HeadlessOutput();
+
+  HeadlessOutput(const HeadlessOutput&) = delete;
+  HeadlessOutput& operator=(const HeadlessOutput&) = delete;
+
+  [[nodiscard]] QString name() const;
+  [[nodiscard]] HyprMonitor monitor() const;
+  HyprMonitor resize(quint32 width, quint32 height, float scale);
+
+ private:
+  HyprMonitor readMonitor() const;
+  HyprMonitor waitForMode(quint32 width, quint32 height);
+
+  HyprInstance m_instance;
+  QString m_name;
+  HyprMonitor m_monitor;
+  bool m_created = false;
 };
 
 [[nodiscard]] std::pair<quint32, quint32> cleanMode(quint32 width, quint32 height,
