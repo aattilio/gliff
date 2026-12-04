@@ -317,6 +317,25 @@ std::optional<ClientHello> parseClientHello(const ProtocolMessage& message) {
   return hello;
 }
 
+std::optional<ClientGreeting> parseClientGreeting(const ProtocolMessage& message) {
+  if (message.variant != static_cast<quint64>(ClientMessageType::Hello)) {
+    return std::nullopt;
+  }
+  if (message.fields.isEmpty()) {
+    throw std::invalid_argument("malformed Gliff client greeting");
+  }
+  const auto version = requiredU32(message.fields.at(0), "protocol version");
+  if (version > std::numeric_limits<quint16>::max()) {
+    throw std::invalid_argument("Gliff protocol version is out of range");
+  }
+  ClientGreeting greeting;
+  greeting.version = static_cast<quint16>(version);
+  if (greeting.version == kProtocolVersion) {
+    greeting.currentVersionHello = parseClientHello(message);
+  }
+  return greeting;
+}
+
 std::optional<ClientControl> parseClientControl(const ProtocolMessage& message) {
   const auto requireFields = [&message](qsizetype count, const char* type) {
     if (message.fields.size() < count) {
@@ -848,6 +867,16 @@ bool isKnownMessageVariant(MessageDirection direction, quint64 variant) noexcept
     return variant <= static_cast<quint64>(ClientMessageType::Pong);
   }
   return variant <= static_cast<quint64>(ServerMessageType::Ping);
+}
+
+bool isIncompatibleError(quint16 code) noexcept {
+  return code > 0 && code < 256;
+}
+
+QString versionMismatch(quint16 clientVersion, quint16 serverVersion) {
+  return clientVersion < serverVersion
+             ? QStringLiteral("Client version is too old")
+             : QStringLiteral("Server version is too old");
 }
 
 void validateProtocolPayload(const ProtocolMessage& message,
