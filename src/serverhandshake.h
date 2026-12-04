@@ -32,8 +32,8 @@ class ServerHandshake final : public QObject {
 
  signals:
   void helloReceived();
-  void clientMessageReceived(gliff::ProtocolMessage message,
-                             quint32 payloadLength);
+  void clientControlReceived(gliff::ClientControl control);
+  void clipboardMessageReceived(gliff::ClipboardMessage message);
   void payloadChunkReceived(QByteArray bytes, quint32 payloadBytesRemaining);
   void messageSkipped(quint32 payloadLength);
   void failed(QString message);
