@@ -9,6 +9,8 @@ A single source repository for Omarchy's desktop apps. Every app stays a separat
 - Folio
 - Hype
 - Monologue
+- Omadoc
+- Omadisk
 - Omacalc
 - Omacut
 - Omasnap
@@ -17,7 +19,7 @@ A single source repository for Omarchy's desktop apps. Every app stays a separat
 - Plain
 - Signed
 
-Gliff is being rewritten from Rust in C++. Native Omarchy replacements for Papers, GNOME Disks, and GNOME Keyring will be added here as separate apps. GTK applications and freedesktop portal protocols remain supported; this repository does not include KDE components or Rosec.
+Omadoc is the native C++ PDF reader intended to replace Papers, and Omadisk is the native C++ disk utility intended to replace GNOME Disks. Gliff remains to be rewritten from Rust in C++, and the GNOME Keyring replacement remains to be built. GTK applications and freedesktop portal protocols remain supported, with no KDE components.
 
 The imported projects retain their upstream Git histories and license files. This local repository is not published or pushed.
 

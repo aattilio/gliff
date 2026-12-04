@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Document Viewer
+Name[it]=Visualizzatore documenti
+GenericName=PDF Viewer
+GenericName[it]=Visualizzatore PDF
+Comment=Read PDFs and fill interactive forms
+Comment[it]=Leggi PDF e compila moduli interattivi
+Exec=omadoc %U
+Icon=omadoc
+Terminal=false
+Categories=Office;Viewer;
+MimeType=application/pdf;
+StartupNotify=true
