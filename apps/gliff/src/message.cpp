@@ -61,4 +61,40 @@ bool isKnownMessageVariant(MessageDirection direction, quint64 variant) noexcept
   return variant <= static_cast<quint64>(ServerMessageType::Ping);
 }
 
+void validateProtocolPayload(const ProtocolMessage& message,
+                             MessageDirection direction,
+                             quint32 payloadLength) {
+  const auto fieldLength = [&message](qsizetype index) -> quint32 {
+    if (message.fields.size() <= index || !message.fields.at(index).isInteger()) {
+      throw std::invalid_argument("payload length field is missing or malformed");
+    }
+    const auto value = message.fields.at(index).toInteger(-1);
+    if (value < 0 || static_cast<quint64>(value) > kMaxPayload) {
+      throw std::length_error("individual payload exceeds the protocol limit");
+    }
+    return static_cast<quint32>(value);
+  };
+
+  quint64 declaredPayloadLength = 0;
+  if (direction == MessageDirection::Client &&
+      message.variant == static_cast<quint64>(ClientMessageType::ClipboardData)) {
+    declaredPayloadLength = fieldLength(2);
+  } else if (direction == MessageDirection::Server &&
+             message.variant == static_cast<quint64>(ServerMessageType::VideoFrame)) {
+    const auto mainLength = fieldLength(4);
+    const auto auxiliaryLength = fieldLength(5);
+    declaredPayloadLength = static_cast<quint64>(mainLength) + auxiliaryLength;
+  } else if (direction == MessageDirection::Server &&
+             message.variant == static_cast<quint64>(ServerMessageType::CursorShape)) {
+    declaredPayloadLength = fieldLength(5);
+  } else if (direction == MessageDirection::Server &&
+             message.variant == static_cast<quint64>(ServerMessageType::ClipboardData)) {
+    declaredPayloadLength = fieldLength(2);
+  }
+
+  if (declaredPayloadLength != payloadLength) {
+    throw std::invalid_argument("frame payload length does not match its CBOR message");
+  }
+}
+
 }  // namespace gliff

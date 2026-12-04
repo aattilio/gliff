@@ -1,8 +1,8 @@
 #include "framedconnection.h"
 
 #include <algorithm>
-#include <limits>
 #include <stdexcept>
+#include <QTimer>
 
 namespace gliff {
 namespace {
@@ -10,6 +10,7 @@ namespace {
 constexpr qint64 kWriteHighWatermark = 2 * 1024 * 1024;
 constexpr qint64 kWriteChunkSize = 256 * 1024;
 constexpr qint64 kReadChunkSize = 1024 * 1024;
+constexpr qint64 kReadBudget = 8 * 1024 * 1024;
 constexpr quint64 kMaxQueuedBytes = 256ULL * 1024ULL * 1024ULL;
 
 }  // namespace
@@ -54,6 +55,7 @@ bool FramedConnection::sendMessage(const ProtocolMessage& message,
     payloadTotal += static_cast<quint64>(payload.size());
   }
   validatePayloadLengths(lengths);
+  validateProtocolPayload(message, m_outboundDirection, static_cast<quint32>(payloadTotal));
   const QByteArray body = encodeProtocolMessage(message, m_outboundDirection);
   if (payloadTotal > kMaxFramePayload) {
     throw std::length_error("aggregate payload exceeds the protocol limit");
@@ -92,14 +94,16 @@ void FramedConnection::readAvailable() {
     return;
   }
   m_reading = true;
+  qint64 readBudget = kReadBudget;
 
-  while (m_device && m_device->bytesAvailable() > 0) {
+  while (m_device && m_device->bytesAvailable() > 0 && readBudget > 0) {
     if (!m_incomingHeader) {
       const auto remaining = static_cast<qint64>(kFrameHeaderLength - m_headerRead);
       const QByteArray bytes = m_device->read(remaining);
       if (bytes.isEmpty()) {
         break;
       }
+      readBudget -= bytes.size();
       std::copy_n(reinterpret_cast<const std::uint8_t*>(bytes.constData()),
                   static_cast<std::size_t>(bytes.size()), m_headerBytes.begin() +
                       static_cast<std::ptrdiff_t>(m_headerRead));
@@ -130,6 +134,7 @@ void FramedConnection::readAvailable() {
         if (bytes.isEmpty()) {
           break;
         }
+        readBudget -= bytes.size();
         m_incomingBody.append(bytes);
         m_bodyRead += static_cast<std::uint32_t>(bytes.size());
         if (m_bodyRead < bodyLength) {
@@ -141,6 +146,8 @@ void FramedConnection::readAvailable() {
         m_incomingKnown = message.has_value();
         m_incomingDecoded = true;
         if (message) {
+          validateProtocolPayload(*message, m_inboundDirection,
+                                  m_incomingHeader->payloadLength);
           emit messageReceived(*message, m_payloadRemaining);
         } else {
           emit messageSkipped(m_payloadRemaining);
@@ -165,6 +172,7 @@ void FramedConnection::readAvailable() {
       if (bytes.isEmpty()) {
         break;
       }
+      readBudget -= bytes.size();
       m_payloadRemaining -= static_cast<std::uint32_t>(bytes.size());
       if (m_incomingKnown) {
         emit payloadChunk(bytes, m_payloadRemaining);
@@ -176,6 +184,9 @@ void FramedConnection::readAvailable() {
   }
 
   m_reading = false;
+  if (m_device && m_device->bytesAvailable() > 0 && readBudget <= 0) {
+    QTimer::singleShot(0, this, &FramedConnection::readAvailable);
+  }
 }
 
 void FramedConnection::pumpWrites() {
