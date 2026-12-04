@@ -21,6 +21,7 @@ class ServerSession final : public QObject {
  public:
   ServerSession(ServerHandshake* handshake, FramedConnection* connection,
                 ClientInput& input, const ClientCaps& clientCaps,
+                bool headlessOutput,
                 QObject* parent = nullptr);
   ~ServerSession() override;
 
@@ -48,6 +49,7 @@ class ServerSession final : public QObject {
   ClientInput& m_input;
   quint32 m_maxWidth = 0;
   quint32 m_maxHeight = 0;
+  bool m_headlessOutput = false;
   bool m_finished = false;
   bool m_inputReleased = false;
 };

@@ -2,6 +2,7 @@
 
 #include "clientinput.h"
 #include "framedconnection.h"
+#include "hypripc.h"
 #include "serverhandshake.h"
 
 #include <QDateTime>
@@ -16,12 +17,13 @@ namespace gliff {
 ServerSession::ServerSession(ServerHandshake* handshake,
                              FramedConnection* connection,
                              ClientInput& input, const ClientCaps& clientCaps,
-                             QObject* parent)
+                             bool headlessOutput, QObject* parent)
     : QObject(parent),
       m_connection(connection),
       m_input(input),
       m_maxWidth(clientCaps.maxWidth),
-      m_maxHeight(clientCaps.maxHeight) {
+      m_maxHeight(clientCaps.maxHeight),
+      m_headlessOutput(headlessOutput) {
   if (!handshake || !connection) {
     throw std::invalid_argument(
         "ServerSession requires a handshake and connection");
@@ -62,7 +64,10 @@ void ServerSession::handleControl(ClientControl control) {
                              ? std::clamp(resize->scale, 0.5, 4.0)
                              : 1.0;
     if (width >= 320 && height >= 240) {
-      emit resizeRequested(width, height, scale);
+      const auto target = m_headlessOutput
+                              ? headlessTarget(width, height, static_cast<float>(scale))
+                              : std::pair{width, height};
+      emit resizeRequested(target.first, target.second, scale);
     }
   } else if (const auto* ack = std::get_if<FrameAckInput>(&control)) {
     emit frameAcknowledged(ack->frameId, ack->decodedAtMs);

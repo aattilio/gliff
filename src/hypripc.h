@@ -72,5 +72,8 @@ class HyprInstance final {
 
 [[nodiscard]] std::pair<quint32, quint32> cleanMode(quint32 width, quint32 height,
                                                     float scale);
+[[nodiscard]] std::pair<quint32, quint32> headlessTarget(quint32 width,
+                                                         quint32 height,
+                                                         float scale);
 
 }  // namespace gliff
