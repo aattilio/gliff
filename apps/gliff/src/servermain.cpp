@@ -15,7 +15,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <stdexcept>
+#include <tuple>
 #include <unistd.h>
 
 namespace {
@@ -30,6 +32,24 @@ class StdioServer final : public QObject {
       : QObject(parent),
         m_connection(&m_device, MessageDirection::Client, MessageDirection::Server),
         m_handshake(&m_connection) {
+    connect(&m_captureThread, &QThread::finished, this, [this] {
+      m_worker = nullptr;
+      if (m_pendingResize) {
+        const auto [width, height, scale] = *m_pendingResize;
+        m_pendingResize.reset();
+        try {
+          const auto monitor = m_output->resize(width, height, scale);
+          m_input->setExtent(monitor.width, monitor.height);
+          sendStreamConfig(monitor.width, monitor.height,
+                           static_cast<quint32>(scale * 1000));
+          startCapture(monitor.width, monitor.height);
+          return;
+        } catch (const std::exception& error) {
+          std::fprintf(stderr, "gliff-server: resize failed: %s\n", error.what());
+        }
+      }
+      QCoreApplication::quit();
+    });
     connect(&m_handshake, &ServerHandshake::helloReceived, this,
             &StdioServer::prepareSession);
     connect(&m_handshake, &ServerHandshake::failed, this,
@@ -94,31 +114,47 @@ class StdioServer final : public QObject {
                 stopCapture();
               });
       connect(m_session.get(), &ServerSession::resizeRequested, this,
-              [this](quint32, quint32, double) {
-                std::fprintf(stderr, "gliff-server: dynamic resize is not available yet\n");
+              [this](quint32 width, quint32 height, double scale) {
+                m_pendingResize = std::tuple{width, height,
+                                             static_cast<float>(scale)};
+                stopCapture();
               });
 
       const OutputInfo output{outputName, monitor.width, monitor.height, 1000};
       if (!m_handshake.acknowledge(SessionInfo{true, outputName}, {output})) return;
 
-      StreamConfig config;
-      config.codec = Codec::H264;
-      config.chroma = chroma;
-      config.pipeline = VideoPipeline::Cpu;
-      config.width = monitor.width;
-      config.height = monitor.height;
-      config.scaleMilli = 1000;
-      config.viewWidth = monitor.width;
-      config.viewHeight = monitor.height;
-      config.fpsCap = 30;
-      if (!m_connection.sendMessage(makeServerStreamConfigMessage(config))) {
-        throw std::runtime_error("could not send Gliff stream configuration");
-      }
+      m_outputName = outputName;
+      m_chroma = chroma;
+      sendStreamConfig(monitor.width, monitor.height, 1000);
+      startCapture(monitor.width, monitor.height);
+    } catch (const std::exception& error) {
+      m_handshake.reportSetupFailure(QString::fromUtf8(error.what()));
+    }
+  }
 
+ private:
+  static quint32 evenDimension(quint32 value) { return value & ~quint32{1}; }
+
+  void sendStreamConfig(quint32 width, quint32 height, quint32 scaleMilli) {
+    StreamConfig config;
+    config.codec = Codec::H264;
+    config.chroma = m_chroma;
+    config.pipeline = VideoPipeline::Cpu;
+    config.width = width;
+    config.height = height;
+    config.scaleMilli = scaleMilli;
+    config.viewWidth = width;
+    config.viewHeight = height;
+    config.fpsCap = 30;
+    if (!m_connection.sendMessage(makeServerStreamConfigMessage(config))) {
+      throw std::runtime_error("could not send Gliff stream configuration");
+    }
+  }
+
+  void startCapture(quint32 width, quint32 height) {
       auto* worker = new CaptureWorker(
-          outputName,
-          SoftwareEncoderSettings{monitor.width, monitor.height, 8'000'000, 30},
-          chroma);
+          m_outputName,
+          SoftwareEncoderSettings{width, height, 8'000'000, 30}, m_chroma);
       worker->moveToThread(&m_captureThread);
       connect(&m_captureThread, &QThread::started, worker, &CaptureWorker::run);
       connect(worker, &CaptureWorker::frameEncoded, this,
@@ -134,18 +170,9 @@ class StdioServer final : public QObject {
       connect(worker, &CaptureWorker::finished, &m_captureThread,
               &QThread::quit);
       connect(&m_captureThread, &QThread::finished, worker, &QObject::deleteLater);
-      connect(&m_captureThread, &QThread::finished, this, [] {
-        QCoreApplication::quit();
-      });
       m_worker = worker;
       m_captureThread.start();
-    } catch (const std::exception& error) {
-      m_handshake.reportSetupFailure(QString::fromUtf8(error.what()));
-    }
   }
-
- private:
-  static quint32 evenDimension(quint32 value) { return value & ~quint32{1}; }
 
   void stopCapture() {
     if (m_worker) m_worker->requestStop();
@@ -159,6 +186,9 @@ class StdioServer final : public QObject {
   std::unique_ptr<HeadlessOutput> m_output;
   std::unique_ptr<ClientInput> m_input;
   std::unique_ptr<ServerSession> m_session;
+  QString m_outputName;
+  ChromaMode m_chroma = ChromaMode::Single420;
+  std::optional<std::tuple<quint32, quint32, float>> m_pendingResize;
   QThread m_captureThread;
   CaptureWorker* m_worker = nullptr;
 };
