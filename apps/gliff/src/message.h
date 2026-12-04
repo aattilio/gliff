@@ -96,6 +96,42 @@ struct ServerHelloAck {
   QStringList features;
 };
 
+struct StreamConfig {
+  Codec codec = Codec::H264;
+  ChromaMode chroma = ChromaMode::Dual420;
+  std::optional<VideoPipeline> pipeline;
+  quint32 width = 0;
+  quint32 height = 0;
+  quint32 scaleMilli = 1000;
+  QByteArray extradata;
+  std::optional<QByteArray> auxExtradata;
+  quint32 viewWidth = 0;
+  quint32 viewHeight = 0;
+  quint32 fpsCap = 0;
+};
+
+struct VideoFrameInfo {
+  quint64 frameId = 0;
+  quint64 ptsUs = 0;
+  bool keyframe = false;
+  QList<Rect> damage;
+  quint32 dataLength = 0;
+  quint32 auxiliaryLength = 0;
+};
+
+struct ClipboardFile {
+  QString path;
+  quint64 size = 0;
+  bool directory = false;
+};
+
+struct ClipboardItem {
+  enum class Type { Mime, File };
+  Type type = Type::Mime;
+  QString mime;
+  quint32 fileIndex = 0;
+};
+
 // Minicbor's index-only enum representation is [variant, [field0, ...]].
 // Keeping the field values as CBOR preserves nested arrays and byte strings;
 // typed message constructors are added alongside the client/server port.
@@ -130,6 +166,31 @@ struct ProtocolMessage {
 [[nodiscard]] ProtocolMessage makeServerHelloAck(
     const SessionInfo& session, const QList<OutputInfo>& outputs,
     const QStringList& features = {});
+[[nodiscard]] ProtocolMessage makeServerStreamConfigMessage(
+    const StreamConfig& config);
+[[nodiscard]] ProtocolMessage makeServerVideoFrameMessage(
+    const VideoFrameInfo& frame);
+[[nodiscard]] ProtocolMessage makeServerCursorShapeMessage(
+    quint32 id, quint32 width, quint32 height, qint32 hotX, qint32 hotY,
+    quint32 argbLength);
+[[nodiscard]] ProtocolMessage makeServerCursorPositionMessage(
+    double x, double y, quint32 shapeId, bool visible);
+[[nodiscard]] ProtocolMessage makeServerErrorMessage(
+    quint16 code, const QString& text,
+    std::optional<quint16> version = kProtocolVersion);
+[[nodiscard]] ProtocolMessage makeClipboardOfferMessage(
+    MessageDirection direction, quint32 serial, const QStringList& mimeTypes,
+    const QList<ClipboardFile>& files);
+[[nodiscard]] ProtocolMessage makeClipboardRequestMessage(
+    MessageDirection direction, quint32 id, quint32 serial,
+    const ClipboardItem& item);
+[[nodiscard]] ProtocolMessage makeClipboardDataMessage(
+    MessageDirection direction, quint32 id, quint64 offset, quint32 dataLength,
+    bool done);
+[[nodiscard]] ProtocolMessage makeClipboardAckMessage(
+    MessageDirection direction, quint32 id, quint64 received);
+[[nodiscard]] ProtocolMessage makeClipboardAbortMessage(
+    MessageDirection direction, quint32 id);
 
 // A newer peer may send a message variant unknown to this build. Return
 // std::nullopt for that message so the framed transport can skip its payload.

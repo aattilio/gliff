@@ -260,6 +260,160 @@ ProtocolMessage makeServerHelloAck(const SessionInfo& session,
   return {static_cast<quint64>(ServerMessageType::HelloAck), fields};
 }
 
+ProtocolMessage makeServerStreamConfigMessage(const StreamConfig& config) {
+  QCborArray fields;
+  fields.append(static_cast<qint64>(config.codec));
+  fields.append(static_cast<qint64>(config.chroma));
+  fields.append(config.pipeline ? QCborValue(static_cast<qint64>(*config.pipeline))
+                                : QCborValue(QCborValue::Null));
+  fields.append(static_cast<qint64>(config.width));
+  fields.append(static_cast<qint64>(config.height));
+  fields.append(static_cast<qint64>(config.scaleMilli));
+  fields.append(config.extradata);
+  fields.append(config.auxExtradata ? QCborValue(*config.auxExtradata)
+                                    : QCborValue(QCborValue::Null));
+  fields.append(static_cast<qint64>(config.viewWidth));
+  fields.append(static_cast<qint64>(config.viewHeight));
+  fields.append(static_cast<qint64>(config.fpsCap));
+  return {static_cast<quint64>(ServerMessageType::StreamConfig), fields};
+}
+
+ProtocolMessage makeServerVideoFrameMessage(const VideoFrameInfo& frame) {
+  QCborArray damage;
+  for (const auto& rect : frame.damage) {
+    QCborArray fields;
+    fields.append(rect.x);
+    fields.append(rect.y);
+    fields.append(rect.width);
+    fields.append(rect.height);
+    damage.append(fields);
+  }
+  QCborArray fields;
+  fields.append(cborInteger(frame.frameId, "frame id"));
+  fields.append(cborInteger(frame.ptsUs, "presentation timestamp"));
+  fields.append(frame.keyframe);
+  fields.append(damage);
+  fields.append(static_cast<qint64>(frame.dataLength));
+  fields.append(static_cast<qint64>(frame.auxiliaryLength));
+  return {static_cast<quint64>(ServerMessageType::VideoFrame), fields};
+}
+
+ProtocolMessage makeServerCursorShapeMessage(quint32 id, quint32 width,
+                                             quint32 height, qint32 hotX,
+                                             qint32 hotY, quint32 argbLength) {
+  QCborArray fields;
+  fields.append(static_cast<qint64>(id));
+  fields.append(static_cast<qint64>(width));
+  fields.append(static_cast<qint64>(height));
+  fields.append(hotX);
+  fields.append(hotY);
+  fields.append(static_cast<qint64>(argbLength));
+  return {static_cast<quint64>(ServerMessageType::CursorShape), fields};
+}
+
+ProtocolMessage makeServerCursorPositionMessage(double x, double y,
+                                                quint32 shapeId, bool visible) {
+  QCborArray fields;
+  fields.append(x);
+  fields.append(y);
+  fields.append(static_cast<qint64>(shapeId));
+  fields.append(visible);
+  return {static_cast<quint64>(ServerMessageType::CursorPos), fields};
+}
+
+ProtocolMessage makeServerErrorMessage(quint16 code, const QString& text,
+                                       std::optional<quint16> version) {
+  QCborArray fields;
+  fields.append(static_cast<qint64>(code));
+  fields.append(text);
+  fields.append(version ? QCborValue(static_cast<qint64>(*version))
+                        : QCborValue(QCborValue::Null));
+  return {static_cast<quint64>(ServerMessageType::Error), fields};
+}
+
+ProtocolMessage makeClipboardOfferMessage(MessageDirection direction,
+                                          quint32 serial,
+                                          const QStringList& mimeTypes,
+                                          const QList<ClipboardFile>& files) {
+  QCborArray mimes;
+  for (const auto& mime : mimeTypes) {
+    mimes.append(mime);
+  }
+  QCborArray encodedFiles;
+  for (const auto& file : files) {
+    QCborArray fields;
+    fields.append(file.path);
+    fields.append(cborInteger(file.size, "clipboard file size"));
+    fields.append(file.directory);
+    encodedFiles.append(fields);
+  }
+  QCborArray fields;
+  fields.append(static_cast<qint64>(serial));
+  fields.append(mimes);
+  fields.append(encodedFiles);
+  const auto variant = direction == MessageDirection::Client
+                           ? static_cast<quint64>(ClientMessageType::ClipboardOffer)
+                           : static_cast<quint64>(ServerMessageType::ClipboardOffer);
+  return {variant, fields};
+}
+
+ProtocolMessage makeClipboardRequestMessage(MessageDirection direction,
+                                            quint32 id, quint32 serial,
+                                            const ClipboardItem& item) {
+  QCborArray itemFields;
+  if (item.type == ClipboardItem::Type::Mime) {
+    itemFields.append(item.mime);
+  } else {
+    itemFields.append(static_cast<qint64>(item.fileIndex));
+  }
+  QCborArray encodedItem;
+  encodedItem.append(static_cast<qint64>(item.type == ClipboardItem::Type::Mime ? 0 : 1));
+  encodedItem.append(itemFields);
+  QCborArray fields;
+  fields.append(static_cast<qint64>(id));
+  fields.append(static_cast<qint64>(serial));
+  fields.append(encodedItem);
+  const auto variant = direction == MessageDirection::Client
+                           ? static_cast<quint64>(ClientMessageType::ClipboardRequest)
+                           : static_cast<quint64>(ServerMessageType::ClipboardRequest);
+  return {variant, fields};
+}
+
+ProtocolMessage makeClipboardDataMessage(MessageDirection direction,
+                                         quint32 id, quint64 offset,
+                                         quint32 dataLength, bool done) {
+  QCborArray fields;
+  fields.append(static_cast<qint64>(id));
+  fields.append(cborInteger(offset, "clipboard offset"));
+  fields.append(static_cast<qint64>(dataLength));
+  fields.append(done);
+  const auto variant = direction == MessageDirection::Client
+                           ? static_cast<quint64>(ClientMessageType::ClipboardData)
+                           : static_cast<quint64>(ServerMessageType::ClipboardData);
+  return {variant, fields};
+}
+
+ProtocolMessage makeClipboardAckMessage(MessageDirection direction,
+                                        quint32 id, quint64 received) {
+  QCborArray fields;
+  fields.append(static_cast<qint64>(id));
+  fields.append(cborInteger(received, "clipboard acknowledgement"));
+  const auto variant = direction == MessageDirection::Client
+                           ? static_cast<quint64>(ClientMessageType::ClipboardAck)
+                           : static_cast<quint64>(ServerMessageType::ClipboardAck);
+  return {variant, fields};
+}
+
+ProtocolMessage makeClipboardAbortMessage(MessageDirection direction,
+                                          quint32 id) {
+  QCborArray fields;
+  fields.append(static_cast<qint64>(id));
+  const auto variant = direction == MessageDirection::Client
+                           ? static_cast<quint64>(ClientMessageType::ClipboardAbort)
+                           : static_cast<quint64>(ServerMessageType::ClipboardAbort);
+  return {variant, fields};
+}
+
 QByteArray encodeProtocolMessage(const ProtocolMessage& message,
                                  MessageDirection direction) {
   if (!isKnownMessageVariant(direction, message.variant)) {
