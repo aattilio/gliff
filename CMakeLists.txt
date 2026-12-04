@@ -1,3 +1,6 @@
+cmake_minimum_required(VERSION 3.21)
+project(gliff LANGUAGES C CXX)
+
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2)
 option(GLIFF_BUILD_TESTS "Build Gliff clipboard tests" OFF)
 find_package(PkgConfig REQUIRED)
