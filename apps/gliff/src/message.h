@@ -149,6 +149,28 @@ struct ClipboardItem {
   quint32 fileIndex = 0;
 };
 
+struct ClipboardOfferInfo {
+  quint32 serial = 0;
+  QStringList mimeTypes;
+  QList<ClipboardFile> files;
+};
+struct ClipboardRequestInfo {
+  quint32 id = 0;
+  quint32 serial = 0;
+  ClipboardItem item;
+};
+struct ClipboardDataInfo {
+  quint32 id = 0;
+  quint64 offset = 0;
+  quint32 dataLength = 0;
+  bool done = false;
+};
+struct ClipboardAckInfo { quint32 id = 0; quint64 received = 0; };
+struct ClipboardAbortInfo { quint32 id = 0; };
+using ClipboardMessage = std::variant<ClipboardOfferInfo, ClipboardRequestInfo,
+                                      ClipboardDataInfo, ClipboardAckInfo,
+                                      ClipboardAbortInfo>;
+
 struct ResizeInput { quint32 width = 0; quint32 height = 0; double scale = 1; };
 struct KeyInput { quint32 keycode = 0; bool pressed = false; };
 struct PointerMotionInput { double x = 0; double y = 0; };
@@ -184,6 +206,8 @@ struct ProtocolMessage {
     const ProtocolMessage& message);
 [[nodiscard]] std::optional<ClientControl> parseClientControl(
     const ProtocolMessage& message);
+[[nodiscard]] std::optional<ClipboardMessage> parseClipboardMessage(
+    MessageDirection direction, const ProtocolMessage& message);
 [[nodiscard]] ProtocolMessage makeResizeMessage(quint32 width, quint32 height,
                                                 float scale);
 [[nodiscard]] ProtocolMessage makeKeyMessage(quint32 keycode, bool pressed);
