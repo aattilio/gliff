@@ -2,6 +2,8 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLocalSocket>
+#include <QObject>
 #include <QString>
 #include <QStringList>
 
@@ -47,6 +49,7 @@ class HyprInstance final {
 
   [[nodiscard]] QString signature() const;
   [[nodiscard]] QString socketPath() const;
+  [[nodiscard]] QString eventSocketPath() const;
   [[nodiscard]] QString waylandDisplay() const;
   [[nodiscard]] QString request(const QString& command) const;
   void dispatch(const QString& command) const;
@@ -68,6 +71,34 @@ class HyprInstance final {
 
   QString m_signature;
   QString m_directory;
+};
+
+class HyprEventWatcher final : public QObject {
+  Q_OBJECT
+
+ public:
+  explicit HyprEventWatcher(const HyprInstance& instance, QObject* parent = nullptr);
+  void start();
+  void stop();
+
+ signals:
+  void eventReceived(QString name, QString payload);
+  void connected();
+  void disconnected();
+  void errorOccurred(QString message);
+
+ private slots:
+  void readEvents();
+  void scheduleReconnect();
+
+ private:
+  void connectToEvents();
+
+  QString m_socketPath;
+  QLocalSocket* m_socket = nullptr;
+  QByteArray m_pending;
+  bool m_started = false;
+  bool m_reconnectScheduled = false;
 };
 
 [[nodiscard]] std::pair<quint32, quint32> cleanMode(quint32 width, quint32 height,
