@@ -107,6 +107,24 @@ struct ProtocolMessage {
 [[nodiscard]] ProtocolMessage makeClientHello(const ClientHello& hello);
 [[nodiscard]] std::optional<ClientHello> parseClientHello(
     const ProtocolMessage& message);
+[[nodiscard]] ProtocolMessage makeResizeMessage(quint32 width, quint32 height,
+                                                float scale);
+[[nodiscard]] ProtocolMessage makeKeyMessage(quint32 keycode, bool pressed);
+[[nodiscard]] ProtocolMessage makePointerMotionMessage(double x, double y);
+[[nodiscard]] ProtocolMessage makePointerButtonMessage(quint32 button,
+                                                       bool pressed);
+[[nodiscard]] ProtocolMessage makePointerAxisMessage(
+    Axis axis, double value, std::optional<qint32> discrete, bool stop);
+[[nodiscard]] ProtocolMessage makeFrameAckMessage(quint64 frameId,
+                                                  quint64 decodedAtMs);
+[[nodiscard]] ProtocolMessage makeRequestKeyframeMessage();
+[[nodiscard]] ProtocolMessage makeClientPingMessage(quint64 timestamp);
+[[nodiscard]] ProtocolMessage makeClientPongMessage(quint64 timestamp);
+[[nodiscard]] ProtocolMessage makeServerPingMessage(quint64 timestamp);
+[[nodiscard]] ProtocolMessage makeServerPongMessage(quint64 timestamp,
+                                                    quint64 serverNowMs);
+[[nodiscard]] ProtocolMessage makeByeMessage();
+[[nodiscard]] ProtocolMessage makeKeymapMessage(const QString& keymap);
 [[nodiscard]] std::optional<ServerHelloAck> parseServerHelloAck(
     const ProtocolMessage& message);
 [[nodiscard]] ProtocolMessage makeServerHelloAck(

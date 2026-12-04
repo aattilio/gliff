@@ -36,6 +36,13 @@ QStringList parseStrings(const QCborValue& value, const char* field) {
   return result;
 }
 
+qint64 cborInteger(quint64 value, const char* field) {
+  if (value > static_cast<quint64>(std::numeric_limits<qint64>::max())) {
+    throw std::out_of_range(std::string("Gliff ") + field + " exceeds CBOR integer range");
+  }
+  return static_cast<qint64>(value);
+}
+
 }  // namespace
 
 ProtocolMessage makeClientHello(const ClientHello& hello) {
@@ -62,6 +69,92 @@ ProtocolMessage makeClientHello(const ClientHello& hello) {
   fields.append(hello.keymap);
   fields.append(caps);
   return {static_cast<quint64>(ClientMessageType::Hello), fields};
+}
+
+ProtocolMessage makeResizeMessage(quint32 width, quint32 height, float scale) {
+  QCborArray fields;
+  fields.append(static_cast<qint64>(width));
+  fields.append(static_cast<qint64>(height));
+  fields.append(static_cast<double>(scale));
+  return {static_cast<quint64>(ClientMessageType::Resize), fields};
+}
+
+ProtocolMessage makeKeyMessage(quint32 keycode, bool pressed) {
+  QCborArray fields;
+  fields.append(static_cast<qint64>(keycode));
+  fields.append(pressed);
+  return {static_cast<quint64>(ClientMessageType::Key), fields};
+}
+
+ProtocolMessage makePointerMotionMessage(double x, double y) {
+  QCborArray fields;
+  fields.append(x);
+  fields.append(y);
+  return {static_cast<quint64>(ClientMessageType::PointerMotion), fields};
+}
+
+ProtocolMessage makePointerButtonMessage(quint32 button, bool pressed) {
+  QCborArray fields;
+  fields.append(static_cast<qint64>(button));
+  fields.append(pressed);
+  return {static_cast<quint64>(ClientMessageType::PointerButton), fields};
+}
+
+ProtocolMessage makePointerAxisMessage(Axis axis, double value,
+                                       std::optional<qint32> discrete,
+                                       bool stop) {
+  QCborArray fields;
+  fields.append(static_cast<qint64>(axis));
+  fields.append(value);
+  fields.append(discrete ? QCborValue(*discrete) : QCborValue(QCborValue::Null));
+  fields.append(stop);
+  return {static_cast<quint64>(ClientMessageType::PointerAxis), fields};
+}
+
+ProtocolMessage makeFrameAckMessage(quint64 frameId, quint64 decodedAtMs) {
+  QCborArray fields;
+  fields.append(cborInteger(frameId, "frame id"));
+  fields.append(cborInteger(decodedAtMs, "decode timestamp"));
+  return {static_cast<quint64>(ClientMessageType::FrameAck), fields};
+}
+
+ProtocolMessage makeRequestKeyframeMessage() {
+  return {static_cast<quint64>(ClientMessageType::RequestKeyframe), {}};
+}
+
+ProtocolMessage makeClientPingMessage(quint64 timestamp) {
+  QCborArray fields;
+  fields.append(cborInteger(timestamp, "client ping timestamp"));
+  return {static_cast<quint64>(ClientMessageType::Ping), fields};
+}
+
+ProtocolMessage makeClientPongMessage(quint64 timestamp) {
+  QCborArray fields;
+  fields.append(cborInteger(timestamp, "client pong timestamp"));
+  return {static_cast<quint64>(ClientMessageType::Pong), fields};
+}
+
+ProtocolMessage makeServerPingMessage(quint64 timestamp) {
+  QCborArray fields;
+  fields.append(cborInteger(timestamp, "server ping timestamp"));
+  return {static_cast<quint64>(ServerMessageType::Ping), fields};
+}
+
+ProtocolMessage makeServerPongMessage(quint64 timestamp, quint64 serverNowMs) {
+  QCborArray fields;
+  fields.append(cborInteger(timestamp, "server pong timestamp"));
+  fields.append(cborInteger(serverNowMs, "server timestamp"));
+  return {static_cast<quint64>(ServerMessageType::Pong), fields};
+}
+
+ProtocolMessage makeByeMessage() {
+  return {static_cast<quint64>(ClientMessageType::Bye), {}};
+}
+
+ProtocolMessage makeKeymapMessage(const QString& keymap) {
+  QCborArray fields;
+  fields.append(keymap);
+  return {static_cast<quint64>(ClientMessageType::Keymap), fields};
 }
 
 std::optional<ClientHello> parseClientHello(const ProtocolMessage& message) {
