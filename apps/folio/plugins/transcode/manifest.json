@@ -1,0 +1,8 @@
+{
+  "folio": 1,
+  "requires": ["omarchy-transcode-files"],
+  "actions": [
+    { "id": "transcode", "label": "Transcode", "types": ["image/*", "video/*"], "files": true,
+      "command": ["omarchy-transcode-files"], "busy": "Transcoding %1…" }
+  ]
+}
