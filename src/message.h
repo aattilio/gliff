@@ -97,6 +97,9 @@ struct ProtocolMessage {
                                                MessageDirection direction);
 [[nodiscard]] std::optional<ProtocolMessage> decodeProtocolMessage(
     const QByteArray& body, MessageDirection direction);
+void validateProtocolPayload(const ProtocolMessage& message,
+                             MessageDirection direction,
+                             quint32 payloadLength);
 
 [[nodiscard]] bool isKnownMessageVariant(MessageDirection direction,
                                          quint64 variant) noexcept;
