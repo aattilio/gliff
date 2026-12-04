@@ -10,6 +10,7 @@
 namespace gliff {
 
 class ClientInput;
+struct EncodedVideoFrame;
 class FramedConnection;
 class ServerHandshake;
 
@@ -24,6 +25,10 @@ class ServerSession final : public QObject {
                 bool headlessOutput,
                 QObject* parent = nullptr);
   ~ServerSession() override;
+
+  [[nodiscard]] bool sendVideoFrame(quint64 frameId, quint64 presentationTimeUs,
+                                    const EncodedVideoFrame& frame,
+                                    const QList<Rect>& damage = {});
 
  signals:
   void resizeRequested(quint32 width, quint32 height, double scale);
