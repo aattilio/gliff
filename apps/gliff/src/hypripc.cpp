@@ -53,12 +53,16 @@ void requireIdentifier(const QString& value, const char* label) {
 template <typename T>
 std::optional<T> optionalNumber(const QJsonObject& object, const QString& key) {
   const auto value = object.value(key);
-  if (value.isDouble()) {
-    if constexpr (std::is_same_v<T, qint64>) {
-      return value.toInteger();
-    } else {
-      return static_cast<T>(value.toDouble());
+  if constexpr (std::is_same_v<T, qint64>) {
+    if (value.isDouble()) {
+      const auto integer = value.toInteger(std::numeric_limits<qint64>::min());
+      if (integer != std::numeric_limits<qint64>::min() ||
+          value.toDouble() == static_cast<double>(std::numeric_limits<qint64>::min())) {
+        return integer;
+      }
     }
+  } else if (value.isDouble()) {
+    return static_cast<T>(value.toDouble());
   }
   return std::nullopt;
 }
@@ -174,14 +178,18 @@ QString HyprInstance::request(const QString& command) const {
     throw std::runtime_error("failed to write Hyprland IPC request");
   }
   QByteArray response;
+  const auto appendResponse = [&socket, &response] {
+    const auto remaining = kMaxResponseBytes + 1 - response.size();
+    response += socket.read(remaining);
+    if (response.size() > kMaxResponseBytes) {
+      throw std::length_error("Hyprland IPC response exceeds 8 MiB");
+    }
+  };
   QElapsedTimer timer;
   timer.start();
   while (socket.state() != QLocalSocket::UnconnectedState) {
     if (socket.bytesAvailable() > 0) {
-      response += socket.readAll();
-      if (response.size() > kMaxResponseBytes) {
-        throw std::length_error("Hyprland IPC response exceeds 8 MiB");
-      }
+      appendResponse();
     }
     if (socket.state() == QLocalSocket::UnconnectedState) {
       break;
@@ -195,10 +203,7 @@ QString HyprInstance::request(const QString& command) const {
     }
   }
   if (socket.bytesAvailable() > 0) {
-    response += socket.readAll();
-  }
-  if (response.size() > kMaxResponseBytes) {
-    throw std::length_error("Hyprland IPC response exceeds 8 MiB");
+    appendResponse();
   }
   return QString::fromUtf8(response);
 }
