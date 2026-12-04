@@ -29,6 +29,7 @@ class OutputCapture final {
   OutputCapture& operator=(const OutputCapture&) = delete;
 
   [[nodiscard]] CapturedOutputFrame captureNext();
+  void requestStop() noexcept;
 
  private:
   struct Impl;

@@ -5,6 +5,7 @@
 #include <wayland-client.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -16,6 +17,7 @@
 #include <string>
 #include <vector>
 #include <sys/mman.h>
+#include <sys/eventfd.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -48,6 +50,8 @@ struct CaptureState {
   quint32 presentationHi = 0;
   quint32 presentationLo = 0;
   quint32 presentationNs = 0;
+  int stopFd = -1;
+  std::atomic_bool stopRequested = false;
 };
 
 extern const wl_output_listener kOutputListener;
@@ -197,6 +201,9 @@ void dispatchUntil(CaptureState& state, Ready ready, const char* operation,
       ? std::optional(std::chrono::steady_clock::now() + *timeout)
       : std::nullopt;
   while (!ready()) {
+    if (state.stopRequested.load(std::memory_order_acquire)) {
+      throw std::runtime_error(std::string(operation) + ": capture stopped");
+    }
     while (wl_display_prepare_read(state.display) != 0) {
       if (wl_display_dispatch_pending(state.display) < 0) {
         throw std::runtime_error(std::string(operation) + ": " + strerror(errno));
@@ -219,8 +226,9 @@ void dispatchUntil(CaptureState& state, Ready ready, const char* operation,
       }
       timeoutMs = static_cast<int>(remaining);
     }
-    pollfd fd{wl_display_get_fd(state.display), POLLIN, 0};
-    const int pollResult = poll(&fd, 1, timeoutMs);
+    pollfd fds[2]{{wl_display_get_fd(state.display), POLLIN, 0},
+                  {state.stopFd, POLLIN, 0}};
+    const int pollResult = poll(fds, 2, timeoutMs);
     if (pollResult < 0) {
       const int error = errno;
       wl_display_cancel_read(state.display);
@@ -231,14 +239,18 @@ void dispatchUntil(CaptureState& state, Ready ready, const char* operation,
       wl_display_cancel_read(state.display);
       throw std::runtime_error(std::string(operation) + ": timed out");
     }
-    if (fd.revents & POLLIN) {
+    if (fds[1].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL)) {
+      wl_display_cancel_read(state.display);
+      throw std::runtime_error(std::string(operation) + ": capture stopped");
+    }
+    if (fds[0].revents & POLLIN) {
       if (wl_display_read_events(state.display) < 0) {
         throw std::runtime_error(std::string(operation) + ": " + strerror(errno));
       }
     } else {
       wl_display_cancel_read(state.display);
     }
-    if (fd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+    if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
       throw std::runtime_error(std::string(operation) + ": Wayland display disconnected");
     }
     if (wl_display_dispatch_pending(state.display) < 0) {
@@ -286,6 +298,8 @@ void cleanup(CaptureState& state, ext_image_copy_capture_frame_v1* frame,
   if (state.shm) wl_shm_destroy(state.shm);
   if (state.registry) wl_registry_destroy(state.registry);
   if (state.display) wl_display_disconnect(state.display);
+  if (state.stopFd >= 0) close(state.stopFd);
+  state.stopFd = -1;
 }
 
 }  // namespace
@@ -310,9 +324,15 @@ struct OutputCapture::Impl {
     if (outputName.isEmpty()) {
       throw std::invalid_argument("output name must not be empty");
     }
+    state.stopFd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (state.stopFd < 0) {
+      throw std::runtime_error(std::string("eventfd failed: ") + strerror(errno));
+    }
     state.wantedOutput = outputName;
     state.display = wl_display_connect(nullptr);
     if (!state.display) {
+      close(state.stopFd);
+      state.stopFd = -1;
       throw std::runtime_error("cannot connect to the Wayland display");
     }
     try {
@@ -402,6 +422,9 @@ struct OutputCapture::Impl {
   }
 
   CapturedOutputFrame captureNext() {
+    if (state.stopRequested.load(std::memory_order_acquire)) {
+      throw std::runtime_error("capture stopped");
+    }
     if (!usable) throw std::logic_error("output capture session is no longer usable");
     if (frame) throw std::logic_error("a capture frame is already in flight");
     state.frameReady = false;
@@ -456,6 +479,16 @@ struct OutputCapture::Impl {
       throw;
     }
   }
+
+  void requestStop() noexcept {
+    state.stopRequested.store(true, std::memory_order_release);
+    if (state.stopFd < 0) return;
+    const std::uint64_t signal = 1;
+    ssize_t result;
+    do {
+      result = write(state.stopFd, &signal, sizeof(signal));
+    } while (result < 0 && errno == EINTR);
+  }
 };
 
 OutputCapture::OutputCapture(const QString& outputName)
@@ -464,5 +497,7 @@ OutputCapture::OutputCapture(const QString& outputName)
 OutputCapture::~OutputCapture() = default;
 
 CapturedOutputFrame OutputCapture::captureNext() { return m_impl->captureNext(); }
+
+void OutputCapture::requestStop() noexcept { m_impl->requestStop(); }
 
 }  // namespace gliff
