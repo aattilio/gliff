@@ -56,9 +56,9 @@ std::optional<ProtocolMessage> decodeProtocolMessage(const QByteArray& body,
 
 bool isKnownMessageVariant(MessageDirection direction, quint64 variant) noexcept {
   if (direction == MessageDirection::Client) {
-    return variant <= 16;
+    return variant <= static_cast<quint64>(ClientMessageType::Pong);
   }
-  return variant <= 12;
+  return variant <= static_cast<quint64>(ServerMessageType::Ping);
 }
 
 }  // namespace gliff
