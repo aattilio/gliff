@@ -4,7 +4,9 @@
 
 #include <QCborParserError>
 
+#include <algorithm>
 #include <limits>
+#include <set>
 #include <stdexcept>
 #include <string>
 
@@ -78,6 +80,88 @@ double requiredDouble(const QCborValue& value, const char* field) {
     throw std::invalid_argument(std::string("invalid Gliff ") + field);
   }
   return value.toDouble();
+}
+
+bool safeRelativePath(const QString& path) {
+  if (path.isEmpty() || path.startsWith(QLatin1Char('/')) || path.contains(QChar::Null)) {
+    return false;
+  }
+  const auto components = path.split(QLatin1Char('/'), Qt::KeepEmptyParts);
+  return std::all_of(components.cbegin(), components.cend(), [](const QString& component) {
+    return !component.isEmpty() && component != QStringLiteral(".") &&
+           component != QStringLiteral("..");
+  });
+}
+
+QList<ClipboardFile> parseClipboardFiles(const QCborValue& value) {
+  constexpr qsizetype maxEntries = 10'000;
+  constexpr qsizetype maxPathBytes = 512 * 1024;
+  constexpr quint64 maxTotalBytes = 4ULL * 1024 * 1024 * 1024;
+  if (!value.isArray()) {
+    throw std::invalid_argument("invalid Gliff clipboard file list");
+  }
+  const auto entries = value.toArray();
+  if (entries.size() > maxEntries) {
+    throw std::length_error("Gliff clipboard file list exceeds 10,000 entries");
+  }
+  QList<ClipboardFile> result;
+  std::set<QString> paths;
+  qsizetype pathBytes = 0;
+  quint64 totalBytes = 0;
+  for (const auto& entry : entries) {
+    if (!entry.isArray()) {
+      throw std::invalid_argument("malformed Gliff clipboard file entry");
+    }
+    const auto fields = entry.toArray();
+    if (fields.size() < 3 || !fields.at(0).isString()) {
+      throw std::invalid_argument("malformed Gliff clipboard file entry");
+    }
+    ClipboardFile file;
+    file.path = fields.at(0).toString();
+    file.size = requiredU64(fields.at(1), "clipboard file size");
+    file.directory = requiredBool(fields.at(2), "clipboard directory flag");
+    const auto path = file.path.toUtf8();
+    pathBytes += path.size();
+    if (pathBytes > maxPathBytes) {
+      throw std::length_error("Gliff clipboard paths exceed 512 KiB");
+    }
+    if (!safeRelativePath(file.path) || !paths.insert(file.path).second ||
+        (file.directory && file.size != 0)) {
+      throw std::invalid_argument("unsafe or duplicate Gliff clipboard path");
+    }
+    if (file.size > maxTotalBytes - totalBytes) {
+      throw std::length_error("Gliff clipboard file data exceeds 4 GiB");
+    }
+    totalBytes += file.size;
+    result.push_back(std::move(file));
+  }
+  return result;
+}
+
+ClipboardItem parseClipboardItem(const QCborValue& value) {
+  if (!value.isArray()) {
+    throw std::invalid_argument("malformed Gliff clipboard item");
+  }
+  const auto envelope = value.toArray();
+  if (envelope.size() < 2 || !envelope.at(0).isInteger() ||
+      !envelope.at(1).isArray()) {
+    throw std::invalid_argument("malformed Gliff clipboard item");
+  }
+  const auto fields = envelope.at(1).toArray();
+  const auto type = envelope.at(0).toInteger(-1);
+  if (type == 0) {
+    if (fields.isEmpty() || !fields.at(0).isString()) {
+      throw std::invalid_argument("malformed Gliff clipboard mime item");
+    }
+    return {ClipboardItem::Type::Mime, fields.at(0).toString(), 0};
+  }
+  if (type == 1) {
+    if (fields.isEmpty()) {
+      throw std::invalid_argument("malformed Gliff clipboard file item");
+    }
+    return {ClipboardItem::Type::File, {}, requiredU32(fields.at(0), "clipboard file index")};
+  }
+  throw std::invalid_argument("unknown Gliff clipboard item type");
 }
 
 }  // namespace
@@ -300,6 +384,55 @@ std::optional<ClientControl> parseClientControl(const ProtocolMessage& message) 
     case ClientMessageType::ClipboardAck:
     case ClientMessageType::ClipboardAbort:
       return std::nullopt;
+  }
+  return std::nullopt;
+}
+
+std::optional<ClipboardMessage> parseClipboardMessage(
+    MessageDirection direction, const ProtocolMessage& message) {
+  const bool client = direction == MessageDirection::Client;
+  const auto offer = client ? static_cast<quint64>(ClientMessageType::ClipboardOffer)
+                            : static_cast<quint64>(ServerMessageType::ClipboardOffer);
+  const auto request = client ? static_cast<quint64>(ClientMessageType::ClipboardRequest)
+                              : static_cast<quint64>(ServerMessageType::ClipboardRequest);
+  const auto data = client ? static_cast<quint64>(ClientMessageType::ClipboardData)
+                           : static_cast<quint64>(ServerMessageType::ClipboardData);
+  const auto ack = client ? static_cast<quint64>(ClientMessageType::ClipboardAck)
+                          : static_cast<quint64>(ServerMessageType::ClipboardAck);
+  const auto abort = client ? static_cast<quint64>(ClientMessageType::ClipboardAbort)
+                            : static_cast<quint64>(ServerMessageType::ClipboardAbort);
+  const auto requireFields = [&message](qsizetype count, const char* type) {
+    if (message.fields.size() < count) {
+      throw std::invalid_argument(std::string("malformed Gliff clipboard ") + type);
+    }
+  };
+  if (message.variant == offer) {
+    requireFields(3, "offer");
+    return ClipboardOfferInfo{requiredU32(message.fields.at(0), "clipboard serial"),
+                              parseStrings(message.fields.at(1), "clipboard mime types"),
+                              parseClipboardFiles(message.fields.at(2))};
+  }
+  if (message.variant == request) {
+    requireFields(3, "request");
+    return ClipboardRequestInfo{requiredU32(message.fields.at(0), "clipboard transfer id"),
+                                requiredU32(message.fields.at(1), "clipboard serial"),
+                                parseClipboardItem(message.fields.at(2))};
+  }
+  if (message.variant == data) {
+    requireFields(4, "data");
+    return ClipboardDataInfo{requiredU32(message.fields.at(0), "clipboard transfer id"),
+                             requiredU64(message.fields.at(1), "clipboard offset"),
+                             requiredU32(message.fields.at(2), "clipboard data length"),
+                             requiredBool(message.fields.at(3), "clipboard done flag")};
+  }
+  if (message.variant == ack) {
+    requireFields(2, "acknowledgement");
+    return ClipboardAckInfo{requiredU32(message.fields.at(0), "clipboard transfer id"),
+                             requiredU64(message.fields.at(1), "clipboard acknowledged bytes")};
+  }
+  if (message.variant == abort) {
+    requireFields(1, "abort");
+    return ClipboardAbortInfo{requiredU32(message.fields.at(0), "clipboard transfer id")};
   }
   return std::nullopt;
 }
