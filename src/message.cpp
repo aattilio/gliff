@@ -4,10 +4,168 @@
 
 #include <QCborParserError>
 
+#include <limits>
 #include <stdexcept>
 #include <string>
 
 namespace gliff {
+namespace {
+
+quint32 requiredU32(const QCborValue& value, const char* field) {
+  if (!value.isInteger()) {
+    throw std::invalid_argument(std::string("invalid Gliff ") + field);
+  }
+  const qint64 number = value.toInteger(-1);
+  if (number < 0 || static_cast<quint64>(number) > std::numeric_limits<quint32>::max()) {
+    throw std::invalid_argument(std::string("out of range Gliff ") + field);
+  }
+  return static_cast<quint32>(number);
+}
+
+QStringList parseStrings(const QCborValue& value, const char* field) {
+  if (!value.isArray()) {
+    throw std::invalid_argument(std::string("invalid Gliff ") + field);
+  }
+  QStringList result;
+  for (const auto& entry : value.toArray()) {
+    if (!entry.isString()) {
+      throw std::invalid_argument(std::string("invalid Gliff ") + field + " entry");
+    }
+    result.push_back(entry.toString());
+  }
+  return result;
+}
+
+}  // namespace
+
+ProtocolMessage makeClientHello(const ClientHello& hello) {
+  QCborArray codecs;
+  for (const auto codec : hello.caps.codecs) {
+    codecs.append(static_cast<qint64>(codec));
+  }
+  QCborArray chroma;
+  for (const auto mode : hello.caps.chroma) {
+    chroma.append(static_cast<qint64>(mode));
+  }
+  QCborArray features;
+  for (const auto& feature : hello.caps.features) {
+    features.append(feature);
+  }
+  QCborArray caps;
+  caps.append(codecs);
+  caps.append(static_cast<qint64>(hello.caps.maxWidth));
+  caps.append(static_cast<qint64>(hello.caps.maxHeight));
+  caps.append(chroma);
+  caps.append(features);
+  QCborArray fields;
+  fields.append(static_cast<qint64>(hello.version));
+  fields.append(hello.keymap);
+  fields.append(caps);
+  return {static_cast<quint64>(ClientMessageType::Hello), fields};
+}
+
+std::optional<ClientHello> parseClientHello(const ProtocolMessage& message) {
+  if (message.variant != static_cast<quint64>(ClientMessageType::Hello)) {
+    return std::nullopt;
+  }
+  if (message.fields.size() < 3 || !message.fields.at(1).isString() ||
+      !message.fields.at(2).isArray()) {
+    throw std::invalid_argument("malformed Gliff client hello");
+  }
+  const auto version = requiredU32(message.fields.at(0), "protocol version");
+  if (version > std::numeric_limits<quint16>::max()) {
+    throw std::invalid_argument("Gliff protocol version is out of range");
+  }
+  const auto caps = message.fields.at(2).toArray();
+  if (caps.size() < 5 || !caps.at(0).isArray() || !caps.at(3).isArray()) {
+    throw std::invalid_argument("malformed Gliff client capabilities");
+  }
+  ClientHello hello;
+  hello.version = static_cast<quint16>(version);
+  hello.keymap = message.fields.at(1).toString();
+  hello.caps.maxWidth = requiredU32(caps.at(1), "maximum width");
+  hello.caps.maxHeight = requiredU32(caps.at(2), "maximum height");
+  for (const auto& value : caps.at(0).toArray()) {
+    const auto id = requiredU32(value, "codec");
+    if (id > static_cast<quint32>(Codec::Av1)) {
+      throw std::invalid_argument("unknown Gliff codec in client hello");
+    }
+    hello.caps.codecs.push_back(static_cast<Codec>(id));
+  }
+  for (const auto& value : caps.at(3).toArray()) {
+    const auto id = requiredU32(value, "chroma mode");
+    if (id > static_cast<quint32>(ChromaMode::Single420)) {
+      throw std::invalid_argument("unknown Gliff chroma mode in client hello");
+    }
+    hello.caps.chroma.push_back(static_cast<ChromaMode>(id));
+  }
+  hello.caps.features = parseStrings(caps.at(4), "client features");
+  return hello;
+}
+
+std::optional<ServerHelloAck> parseServerHelloAck(const ProtocolMessage& message) {
+  if (message.variant != static_cast<quint64>(ServerMessageType::HelloAck)) {
+    return std::nullopt;
+  }
+  if (message.fields.size() < 4 || !message.fields.at(1).isArray() ||
+      !message.fields.at(2).isArray()) {
+    throw std::invalid_argument("malformed Gliff server hello acknowledgement");
+  }
+  const auto version = requiredU32(message.fields.at(0), "protocol version");
+  if (version > std::numeric_limits<quint16>::max()) {
+    throw std::invalid_argument("Gliff protocol version is out of range");
+  }
+  const auto session = message.fields.at(1).toArray();
+  if (session.size() < 2 || !session.at(0).isBool() || !session.at(1).isString()) {
+    throw std::invalid_argument("malformed Gliff session information");
+  }
+  ServerHelloAck ack;
+  ack.version = static_cast<quint16>(version);
+  ack.session.headless = session.at(0).toBool();
+  ack.session.output = session.at(1).toString();
+  for (const auto& value : message.fields.at(2).toArray()) {
+    if (!value.isArray()) {
+      throw std::invalid_argument("malformed Gliff output information");
+    }
+    const auto fields = value.toArray();
+    if (fields.size() < 4 || !fields.at(0).isString()) {
+      throw std::invalid_argument("malformed Gliff output information");
+    }
+    ack.outputs.push_back({fields.at(0).toString(),
+                           requiredU32(fields.at(1), "output width"),
+                           requiredU32(fields.at(2), "output height"),
+                           requiredU32(fields.at(3), "output scale")});
+  }
+  ack.features = parseStrings(message.fields.at(3), "server features");
+  return ack;
+}
+
+ProtocolMessage makeServerHelloAck(const SessionInfo& session,
+                                  const QList<OutputInfo>& outputs,
+                                  const QStringList& featureNames) {
+  QCborArray sessionFields;
+  sessionFields.append(session.headless);
+  sessionFields.append(session.output);
+  QCborArray encodedOutputs;
+  for (const auto& output : outputs) {
+    QCborArray fields;
+    fields.append(output.name);
+    fields.append(static_cast<qint64>(output.width));
+    fields.append(static_cast<qint64>(output.height));
+    fields.append(static_cast<qint64>(output.scaleMilli));
+    encodedOutputs.append(fields);
+  }
+  QCborArray features;
+  for (const auto& feature : featureNames) {
+    features.append(feature);
+  }
+  QCborArray fields;
+  fields.append(static_cast<qint64>(kProtocolVersion));
+  fields.append(sessionFields);
+  fields.append(encodedOutputs);
+  fields.append(features);
+  return {static_cast<quint64>(ServerMessageType::HelloAck), fields};
+}
 
 QByteArray encodeProtocolMessage(const ProtocolMessage& message,
                                  MessageDirection direction) {
