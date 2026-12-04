@@ -3,6 +3,7 @@
 #include <QCborArray>
 #include <QCborValue>
 #include <QByteArray>
+#include <QMetaType>
 #include <QStringList>
 #include <QtGlobal>
 
@@ -101,3 +102,5 @@ struct ProtocolMessage {
                                          quint64 variant) noexcept;
 
 }  // namespace gliff
+
+Q_DECLARE_METATYPE(gliff::ProtocolMessage)
