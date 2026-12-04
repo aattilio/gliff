@@ -1,6 +1,8 @@
 add_library(gliff-proto STATIC
   src/chroma.cpp
   src/chroma.h
+  src/color.cpp
+  src/color.h
   src/frame.cpp
   src/frame.h
 )
@@ -9,4 +11,4 @@ target_include_directories(gliff-proto PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_options(gliff-proto PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 install(TARGETS gliff-proto ARCHIVE DESTINATION lib)
-install(FILES src/chroma.h src/frame.h DESTINATION include/gliff)
+install(FILES src/chroma.h src/color.h src/frame.h DESTINATION include/gliff)
