@@ -83,6 +83,19 @@ struct SessionInfo {
   QString output;
 };
 
+struct ClientHello {
+  quint16 version = kProtocolVersion;
+  QString keymap;
+  ClientCaps caps;
+};
+
+struct ServerHelloAck {
+  quint16 version = kProtocolVersion;
+  SessionInfo session;
+  QList<OutputInfo> outputs;
+  QStringList features;
+};
+
 // Minicbor's index-only enum representation is [variant, [field0, ...]].
 // Keeping the field values as CBOR preserves nested arrays and byte strings;
 // typed message constructors are added alongside the client/server port.
@@ -90,6 +103,15 @@ struct ProtocolMessage {
   quint64 variant = 0;
   QCborArray fields;
 };
+
+[[nodiscard]] ProtocolMessage makeClientHello(const ClientHello& hello);
+[[nodiscard]] std::optional<ClientHello> parseClientHello(
+    const ProtocolMessage& message);
+[[nodiscard]] std::optional<ServerHelloAck> parseServerHelloAck(
+    const ProtocolMessage& message);
+[[nodiscard]] ProtocolMessage makeServerHelloAck(
+    const SessionInfo& session, const QList<OutputInfo>& outputs,
+    const QStringList& features = {});
 
 // A newer peer may send a message variant unknown to this build. Return
 // std::nullopt for that message so the framed transport can skip its payload.
