@@ -579,6 +579,44 @@ std::optional<CursorPositionInfo> parseServerCursorPosition(
                             requiredBool(message.fields.at(3), "cursor visibility")};
 }
 
+std::optional<ServerControl> parseServerControl(const ProtocolMessage& message) {
+  if (message.variant == static_cast<quint64>(ServerMessageType::Ping)) {
+    if (message.fields.isEmpty()) {
+      throw std::invalid_argument("malformed Gliff server ping");
+    }
+    return ServerPingInput{requiredU64(message.fields.at(0), "server ping timestamp")};
+  }
+  if (message.variant == static_cast<quint64>(ServerMessageType::Pong)) {
+    if (message.fields.size() < 2) {
+      throw std::invalid_argument("malformed Gliff server pong");
+    }
+    return ServerPongInput{requiredU64(message.fields.at(0), "server pong timestamp"),
+                           requiredU64(message.fields.at(1), "server clock")};
+  }
+  if (message.variant == static_cast<quint64>(ServerMessageType::Error)) {
+    if (message.fields.size() < 2 || !message.fields.at(1).isString()) {
+      throw std::invalid_argument("malformed Gliff server error");
+    }
+    const auto code = requiredU32(message.fields.at(0), "server error code");
+    if (code > std::numeric_limits<quint16>::max()) {
+      throw std::invalid_argument("Gliff server error code is out of range");
+    }
+    const auto versionField = message.fields.size() > 2 ? message.fields.at(2)
+                                                       : QCborValue(QCborValue::Null);
+    std::optional<quint16> version;
+    if (!versionField.isNull()) {
+      const auto parsed = requiredU32(versionField, "server protocol version");
+      if (parsed > std::numeric_limits<quint16>::max()) {
+        throw std::invalid_argument("Gliff server protocol version is out of range");
+      }
+      version = static_cast<quint16>(parsed);
+    }
+    return ServerErrorInput{static_cast<quint16>(code),
+                            message.fields.at(1).toString(), version};
+  }
+  return std::nullopt;
+}
+
 ProtocolMessage makeServerHelloAck(const SessionInfo& session,
                                   const QList<OutputInfo>& outputs,
                                   const QStringList& featureNames) {
