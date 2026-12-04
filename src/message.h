@@ -8,6 +8,7 @@
 #include <QtGlobal>
 
 #include <optional>
+#include <variant>
 
 namespace gliff {
 
@@ -148,6 +149,28 @@ struct ClipboardItem {
   quint32 fileIndex = 0;
 };
 
+struct ResizeInput { quint32 width = 0; quint32 height = 0; double scale = 1; };
+struct KeyInput { quint32 keycode = 0; bool pressed = false; };
+struct PointerMotionInput { double x = 0; double y = 0; };
+struct PointerButtonInput { quint32 button = 0; bool pressed = false; };
+struct PointerAxisInput {
+  Axis axis = Axis::Vertical;
+  double value = 0;
+  std::optional<qint32> discrete;
+  bool stop = false;
+};
+struct FrameAckInput { quint64 frameId = 0; quint64 decodedAtMs = 0; };
+struct RequestKeyframeInput {};
+struct ClientPingInput { quint64 timestamp = 0; };
+struct ClientPongInput { quint64 timestamp = 0; };
+struct ByeInput {};
+struct KeymapInput { QString keymap; };
+using ClientControl = std::variant<ResizeInput, KeyInput, PointerMotionInput,
+                                   PointerButtonInput, PointerAxisInput,
+                                   FrameAckInput, RequestKeyframeInput,
+                                   ClientPingInput, ByeInput, KeymapInput,
+                                   ClientPongInput>;
+
 // Minicbor's index-only enum representation is [variant, [field0, ...]].
 // Keeping the field values as CBOR preserves nested arrays and byte strings;
 // typed message constructors are added alongside the client/server port.
@@ -158,6 +181,8 @@ struct ProtocolMessage {
 
 [[nodiscard]] ProtocolMessage makeClientHello(const ClientHello& hello);
 [[nodiscard]] std::optional<ClientHello> parseClientHello(
+    const ProtocolMessage& message);
+[[nodiscard]] std::optional<ClientControl> parseClientControl(
     const ProtocolMessage& message);
 [[nodiscard]] ProtocolMessage makeResizeMessage(quint32 width, quint32 height,
                                                 float scale);

@@ -233,6 +233,77 @@ std::optional<ClientHello> parseClientHello(const ProtocolMessage& message) {
   return hello;
 }
 
+std::optional<ClientControl> parseClientControl(const ProtocolMessage& message) {
+  const auto requireFields = [&message](qsizetype count, const char* type) {
+    if (message.fields.size() < count) {
+      throw std::invalid_argument(std::string("malformed Gliff ") + type + " message");
+    }
+  };
+  switch (static_cast<ClientMessageType>(message.variant)) {
+    case ClientMessageType::Resize:
+      requireFields(3, "resize");
+      return ResizeInput{requiredU32(message.fields.at(0), "resize width"),
+                         requiredU32(message.fields.at(1), "resize height"),
+                         requiredDouble(message.fields.at(2), "resize scale")};
+    case ClientMessageType::Key:
+      requireFields(2, "key");
+      return KeyInput{requiredU32(message.fields.at(0), "keycode"),
+                      requiredBool(message.fields.at(1), "key state")};
+    case ClientMessageType::PointerMotion:
+      requireFields(2, "pointer motion");
+      return PointerMotionInput{requiredDouble(message.fields.at(0), "pointer x"),
+                                requiredDouble(message.fields.at(1), "pointer y")};
+    case ClientMessageType::PointerButton:
+      requireFields(2, "pointer button");
+      return PointerButtonInput{requiredU32(message.fields.at(0), "pointer button"),
+                                requiredBool(message.fields.at(1), "button state")};
+    case ClientMessageType::PointerAxis: {
+      requireFields(4, "pointer axis");
+      const auto axis = requiredU32(message.fields.at(0), "pointer axis");
+      if (axis > static_cast<quint32>(Axis::Horizontal)) {
+        throw std::invalid_argument("unknown Gliff pointer axis");
+      }
+      const auto discrete = message.fields.at(2);
+      std::optional<qint32> steps;
+      if (!discrete.isNull()) {
+        steps = requiredI32(discrete, "discrete pointer axis");
+      }
+      return PointerAxisInput{static_cast<Axis>(axis),
+                              requiredDouble(message.fields.at(1), "pointer axis value"),
+                              steps,
+                              requiredBool(message.fields.at(3), "pointer axis stop")};
+    }
+    case ClientMessageType::FrameAck:
+      requireFields(2, "frame acknowledgement");
+      return FrameAckInput{requiredU64(message.fields.at(0), "acknowledged frame id"),
+                           requiredU64(message.fields.at(1), "decode timestamp")};
+    case ClientMessageType::RequestKeyframe:
+      return RequestKeyframeInput{};
+    case ClientMessageType::Ping:
+      requireFields(1, "ping");
+      return ClientPingInput{requiredU64(message.fields.at(0), "ping timestamp")};
+    case ClientMessageType::Bye:
+      return ByeInput{};
+    case ClientMessageType::Keymap:
+      requireFields(1, "keymap");
+      if (!message.fields.at(0).isString()) {
+        throw std::invalid_argument("invalid Gliff keymap");
+      }
+      return KeymapInput{message.fields.at(0).toString()};
+    case ClientMessageType::Pong:
+      requireFields(1, "pong");
+      return ClientPongInput{requiredU64(message.fields.at(0), "pong timestamp")};
+    case ClientMessageType::Hello:
+    case ClientMessageType::ClipboardOffer:
+    case ClientMessageType::ClipboardRequest:
+    case ClientMessageType::ClipboardData:
+    case ClientMessageType::ClipboardAck:
+    case ClientMessageType::ClipboardAbort:
+      return std::nullopt;
+  }
+  return std::nullopt;
+}
+
 std::optional<ServerHelloAck> parseServerHelloAck(const ProtocolMessage& message) {
   if (message.variant != static_cast<quint64>(ServerMessageType::HelloAck)) {
     return std::nullopt;
