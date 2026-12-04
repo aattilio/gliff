@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <QMetaObject>
 #include <QTimer>
 
 namespace gliff {
@@ -33,7 +34,8 @@ FramedConnection::FramedConnection(QIODevice* device, MessageDirection inboundDi
     m_writes.clear();
   });
   if (device->isReadable()) {
-    readAvailable();
+    QMetaObject::invokeMethod(this, &FramedConnection::readAvailable,
+                              Qt::QueuedConnection);
   }
 }
 

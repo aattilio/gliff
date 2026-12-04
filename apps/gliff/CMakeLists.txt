@@ -44,6 +44,8 @@ add_library(gliff-proto STATIC
   src/message.h
   src/outputcapture.cpp
   src/outputcapture.h
+  src/serverhandshake.cpp
+  src/serverhandshake.h
   src/sshprocess.cpp
   src/sshprocess.h
   src/virtualkeyboard.cpp
@@ -59,4 +61,4 @@ target_link_libraries(gliff-proto PUBLIC Qt6::Core Qt6::Network PkgConfig::XKBCO
 target_compile_options(gliff-proto PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 install(TARGETS gliff-proto ARCHIVE DESTINATION lib)
-install(FILES src/chroma.h src/color.h src/frame.h src/framedconnection.h src/hypripc.h src/keymap.h src/keymapwatcher.h src/message.h src/outputcapture.h src/sshprocess.h src/virtualkeyboard.h src/virtualpointer.h DESTINATION include/gliff)
+install(FILES src/chroma.h src/color.h src/frame.h src/framedconnection.h src/hypripc.h src/keymap.h src/keymapwatcher.h src/message.h src/outputcapture.h src/serverhandshake.h src/sshprocess.h src/virtualkeyboard.h src/virtualpointer.h DESTINATION include/gliff)
