@@ -136,6 +136,16 @@ struct CursorPositionInfo {
   bool visible = false;
 };
 
+struct ServerPingInput { quint64 timestamp = 0; };
+struct ServerPongInput { quint64 timestamp = 0; quint64 serverNowMs = 0; };
+struct ServerErrorInput {
+  quint16 code = 0;
+  QString text;
+  std::optional<quint16> version;
+};
+using ServerControl = std::variant<ServerPingInput, ServerPongInput,
+                                   ServerErrorInput>;
+
 struct ClipboardFile {
   QString path;
   quint64 size = 0;
@@ -235,6 +245,8 @@ struct ProtocolMessage {
 [[nodiscard]] std::optional<CursorShapeInfo> parseServerCursorShape(
     const ProtocolMessage& message);
 [[nodiscard]] std::optional<CursorPositionInfo> parseServerCursorPosition(
+    const ProtocolMessage& message);
+[[nodiscard]] std::optional<ServerControl> parseServerControl(
     const ProtocolMessage& message);
 [[nodiscard]] ProtocolMessage makeServerHelloAck(
     const SessionInfo& session, const QList<OutputInfo>& outputs,
