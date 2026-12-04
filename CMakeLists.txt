@@ -2,6 +2,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Network)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(XKBCOMMON REQUIRED IMPORTED_TARGET xkbcommon)
 pkg_check_modules(WAYLANDCLIENT REQUIRED IMPORTED_TARGET wayland-client)
+pkg_check_modules(OPENH264 REQUIRED IMPORTED_TARGET openh264)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 set(CMAKE_AUTOMOC ON)
 
@@ -48,6 +49,8 @@ add_library(gliff-proto STATIC
   src/outputcapture.h
   src/serverhandshake.cpp
   src/serverhandshake.h
+  src/softwareencoder.cpp
+  src/softwareencoder.h
   src/serversession.cpp
   src/serversession.h
   src/sshprocess.cpp
@@ -61,8 +64,8 @@ add_library(gliff-proto STATIC
 target_compile_features(gliff-proto PUBLIC cxx_std_20)
 target_include_directories(gliff-proto PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src"
   PRIVATE "${GLIFF_GENERATED_PROTOCOLS}")
-target_link_libraries(gliff-proto PUBLIC Qt6::Core Qt6::Network PkgConfig::XKBCOMMON PkgConfig::WAYLANDCLIENT)
+target_link_libraries(gliff-proto PUBLIC Qt6::Core Qt6::Network PkgConfig::XKBCOMMON PkgConfig::WAYLANDCLIENT PkgConfig::OPENH264)
 target_compile_options(gliff-proto PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 install(TARGETS gliff-proto ARCHIVE DESTINATION lib)
-install(FILES src/clientinput.h src/chroma.h src/color.h src/frame.h src/framedconnection.h src/hypripc.h src/keymap.h src/keymapwatcher.h src/message.h src/outputcapture.h src/serverhandshake.h src/serversession.h src/sshprocess.h src/virtualkeyboard.h src/virtualpointer.h DESTINATION include/gliff)
+install(FILES src/clientinput.h src/chroma.h src/color.h src/frame.h src/framedconnection.h src/hypripc.h src/keymap.h src/keymapwatcher.h src/message.h src/outputcapture.h src/serverhandshake.h src/serversession.h src/softwareencoder.h src/sshprocess.h src/virtualkeyboard.h src/virtualpointer.h DESTINATION include/gliff)
