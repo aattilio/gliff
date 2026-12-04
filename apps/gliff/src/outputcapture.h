@@ -4,6 +4,8 @@
 #include <QString>
 #include <QtGlobal>
 
+#include <memory>
+
 namespace gliff {
 
 struct CapturedOutputFrame {
@@ -15,11 +17,22 @@ struct CapturedOutputFrame {
   QByteArray pixels;
 };
 
-// Captures one output using ext-image-copy-capture and wl_shm. Call from a
-// worker thread: the compositor round trips are synchronous by design.
+// Reuses an ext-image-copy-capture session and wl_shm buffer for one output.
+// Call captureNext() from a worker thread; the first frame times out after
+// five seconds, while later requests wait until damage or a display error.
 class OutputCapture final {
  public:
-  [[nodiscard]] static CapturedOutputFrame capture(const QString& outputName);
+  explicit OutputCapture(const QString& outputName);
+  ~OutputCapture();
+
+  OutputCapture(const OutputCapture&) = delete;
+  OutputCapture& operator=(const OutputCapture&) = delete;
+
+  [[nodiscard]] CapturedOutputFrame captureNext();
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> m_impl;
 };
 
 }  // namespace gliff
