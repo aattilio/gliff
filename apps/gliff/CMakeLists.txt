@@ -12,6 +12,7 @@ set(GLIFF_PROTOCOL_SOURCES)
 foreach(protocol IN ITEMS
     "${CMAKE_CURRENT_SOURCE_DIR}/protocols/virtual-keyboard-unstable-v1.xml"
     "${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-virtual-pointer-unstable-v1.xml"
+    "${CMAKE_CURRENT_SOURCE_DIR}/protocols/ext-foreign-toplevel-list-v1.xml"
     "${CMAKE_CURRENT_SOURCE_DIR}/protocols/ext-image-capture-source-v1.xml"
     "${CMAKE_CURRENT_SOURCE_DIR}/protocols/ext-image-copy-capture-v1.xml")
   get_filename_component(protocol_name "${protocol}" NAME_WE)
@@ -71,5 +72,11 @@ target_include_directories(gliff-proto PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src"
 target_link_libraries(gliff-proto PUBLIC Qt6::Core Qt6::Network PkgConfig::XKBCOMMON PkgConfig::WAYLANDCLIENT PkgConfig::OPENH264)
 target_compile_options(gliff-proto PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
+add_executable(gliff-server src/servermain.cpp)
+target_compile_features(gliff-server PRIVATE cxx_std_20)
+target_link_libraries(gliff-server PRIVATE gliff-proto Qt6::Core)
+target_compile_options(gliff-server PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
 install(TARGETS gliff-proto ARCHIVE DESTINATION lib)
+install(TARGETS gliff-server RUNTIME DESTINATION bin)
 install(FILES src/captureworker.h src/clientinput.h src/chroma.h src/color.h src/frame.h src/framedconnection.h src/hypripc.h src/keymap.h src/keymapwatcher.h src/message.h src/outputcapture.h src/serverhandshake.h src/serversession.h src/softwareencoder.h src/stdioiodevice.h src/sshprocess.h src/virtualkeyboard.h src/virtualpointer.h DESTINATION include/gliff)
