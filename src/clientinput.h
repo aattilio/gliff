@@ -19,6 +19,7 @@ class ClientInput final {
 
   void setExtent(quint32 width, quint32 height);
   [[nodiscard]] bool handle(const ClientControl& control);
+  void releaseAll();
 
  private:
   VirtualKeyboard m_keyboard;

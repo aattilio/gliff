@@ -1,5 +1,7 @@
 #include "clientinput.h"
 
+#include <exception>
+
 namespace gliff {
 
 ClientInput::ClientInput(const QString& output, const QString& keymap,
@@ -28,6 +30,21 @@ bool ClientInput::handle(const ClientControl& control) {
     return false;
   }
   return true;
+}
+
+void ClientInput::releaseAll() {
+  std::exception_ptr failure;
+  try {
+    m_keyboard.releaseAll();
+  } catch (...) {
+    failure = std::current_exception();
+  }
+  try {
+    m_pointer.releaseAll();
+  } catch (...) {
+    if (!failure) failure = std::current_exception();
+  }
+  if (failure) std::rethrow_exception(failure);
 }
 
 }  // namespace gliff

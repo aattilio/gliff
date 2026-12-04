@@ -287,6 +287,20 @@ struct VirtualPointer::Impl {
     flush();
   }
 
+  void releaseAll() {
+    processAvailableEvents();
+    if (!pointer) throw std::runtime_error("virtual pointer output is no longer available");
+    if (pressedButtons.empty()) return;
+    const auto time = monotonicMilliseconds();
+    for (const auto code : pressedButtons) {
+      zwlr_virtual_pointer_v1_button(pointer, time, code,
+                                     WL_POINTER_BUTTON_STATE_RELEASED);
+    }
+    pressedButtons.clear();
+    zwlr_virtual_pointer_v1_frame(pointer);
+    flush();
+  }
+
   void axis(PointerAxis axis, double value, std::optional<qint32> discrete,
             bool stop) {
     processAvailableEvents();
@@ -365,6 +379,8 @@ void VirtualPointer::motion(double x, double y) { m_impl->motion(x, y); }
 void VirtualPointer::button(quint32 code, bool pressed) {
   m_impl->button(code, pressed);
 }
+
+void VirtualPointer::releaseAll() { m_impl->releaseAll(); }
 
 void VirtualPointer::axis(PointerAxis axis, double value,
                           std::optional<qint32> discrete, bool stop) {
