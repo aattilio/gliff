@@ -1,0 +1,349 @@
+#include "hypripc.h"
+
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QLocalSocket>
+#include <QRegularExpression>
+#include <QStandardPaths>
+#include <QTimer>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+#include <type_traits>
+#include <unistd.h>
+
+namespace gliff {
+namespace {
+
+constexpr int kIpcTimeoutMs = 5000;
+constexpr qsizetype kMaxResponseBytes = 8 * 1024 * 1024;
+
+QString runtimeDirectory() {
+  const QString configured = qEnvironmentVariable("XDG_RUNTIME_DIR");
+  if (!configured.isEmpty()) {
+    return configured;
+  }
+  const QString fallback = QStringLiteral("/run/user/%1").arg(static_cast<quint32>(getuid()));
+  if (QFileInfo(fallback).isDir()) {
+    return fallback;
+  }
+  throw std::runtime_error("XDG_RUNTIME_DIR is not set and /run/user/<uid> does not exist");
+}
+
+bool validIdentifier(const QString& value) {
+  static const QRegularExpression allowed(QStringLiteral("^[A-Za-z0-9_.-]+$"));
+  return allowed.match(value).hasMatch();
+}
+
+bool validOptionName(const QString& value) {
+  static const QRegularExpression allowed(QStringLiteral("^[A-Za-z0-9_.:-]+$"));
+  return allowed.match(value).hasMatch();
+}
+
+void requireIdentifier(const QString& value, const char* label) {
+  if (!validIdentifier(value)) {
+    throw std::invalid_argument(std::string("invalid Hyprland ") + label);
+  }
+}
+
+template <typename T>
+std::optional<T> optionalNumber(const QJsonObject& object, const QString& key) {
+  const auto value = object.value(key);
+  if (value.isDouble()) {
+    if constexpr (std::is_same_v<T, qint64>) {
+      return value.toInteger();
+    } else {
+      return static_cast<T>(value.toDouble());
+    }
+  }
+  return std::nullopt;
+}
+
+HyprMonitor parseMonitor(const QJsonValue& value) {
+  if (!value.isObject()) {
+    throw std::invalid_argument("Hyprland returned a non-object monitor entry");
+  }
+  const auto object = value.toObject();
+  HyprMonitor monitor;
+  monitor.id = object.value(QStringLiteral("id")).toInteger();
+  monitor.name = object.value(QStringLiteral("name")).toString();
+  monitor.description = object.value(QStringLiteral("description")).toString();
+  monitor.width = static_cast<quint32>(object.value(QStringLiteral("width")).toInteger());
+  monitor.height = static_cast<quint32>(object.value(QStringLiteral("height")).toInteger());
+  monitor.refreshRate = object.value(QStringLiteral("refreshRate")).toDouble();
+  monitor.x = static_cast<qint32>(object.value(QStringLiteral("x")).toInteger());
+  monitor.y = static_cast<qint32>(object.value(QStringLiteral("y")).toInteger());
+  monitor.scale = static_cast<float>(object.value(QStringLiteral("scale")).toDouble(1));
+  monitor.transform = static_cast<qint32>(object.value(QStringLiteral("transform")).toInteger());
+  monitor.focused = object.value(QStringLiteral("focused")).toBool();
+  monitor.disabled = object.value(QStringLiteral("disabled")).toBool();
+  monitor.dpmsStatus = object.value(QStringLiteral("dpmsStatus")).toBool(true);
+  return monitor;
+}
+
+}  // namespace
+
+std::optional<bool> HyprOptionValue::asBool() const {
+  if (boolean) {
+    return boolean;
+  }
+  if (integer) {
+    return *integer != 0;
+  }
+  return std::nullopt;
+}
+
+HyprInstance::HyprInstance(QString signature, QString directory)
+    : m_signature(std::move(signature)), m_directory(std::move(directory)) {}
+
+HyprInstance HyprInstance::discover(std::optional<QString> explicitSignature) {
+  if (!explicitSignature) {
+    const QString environmentSignature = qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE");
+    if (!environmentSignature.isEmpty()) {
+      explicitSignature = environmentSignature;
+    }
+  }
+  return discoverIn(runtimeDirectory(), std::move(explicitSignature));
+}
+
+HyprInstance HyprInstance::discoverIn(const QString& runtimeDirectory,
+                                      std::optional<QString> explicitSignature) {
+  const QString hyprDirectory = QDir(runtimeDirectory).filePath(QStringLiteral("hypr"));
+  if (explicitSignature) {
+    if (!validIdentifier(*explicitSignature)) {
+      throw std::invalid_argument("invalid Hyprland instance signature");
+    }
+    const QString directory = QDir(hyprDirectory).filePath(*explicitSignature);
+    const QString socket = QDir(directory).filePath(QStringLiteral(".socket.sock"));
+    if (!QFileInfo::exists(socket)) {
+      throw std::runtime_error(("Hyprland instance " + explicitSignature->toStdString() +
+                                " does not exist"));
+    }
+    return HyprInstance(*explicitSignature, directory);
+  }
+
+  QDir dir(hyprDirectory);
+  const auto entries = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot,
+                                         QDir::Time | QDir::Reversed);
+  for (auto it = entries.crbegin(); it != entries.crend(); ++it) {
+    const QString socketPath = QDir(it->absoluteFilePath()).filePath(QStringLiteral(".socket.sock"));
+    if (!QFileInfo::exists(socketPath)) {
+      continue;
+    }
+    QLocalSocket socket;
+    socket.connectToServer(socketPath);
+    if (socket.waitForConnected(50)) {
+      socket.disconnectFromServer();
+      return HyprInstance(it->fileName(), it->absoluteFilePath());
+    }
+  }
+  throw std::runtime_error(("no Hyprland instance found under " + hyprDirectory.toStdString()));
+}
+
+QString HyprInstance::signature() const { return m_signature; }
+
+QString HyprInstance::socketPath() const {
+  return QDir(m_directory).filePath(QStringLiteral(".socket.sock"));
+}
+
+QString HyprInstance::waylandDisplay() const {
+  const QString lockPath = QDir(m_directory).filePath(QStringLiteral("hyprland.lock"));
+  QFile file(lockPath);
+  if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    throw std::runtime_error(("cannot read Hyprland lock file " + lockPath.toStdString()));
+  }
+  const auto lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'));
+  if (lines.size() < 2 || lines[1].trimmed().isEmpty()) {
+    throw std::runtime_error(("Hyprland lock file has no Wayland socket name: " + lockPath.toStdString()));
+  }
+  return lines[1].trimmed();
+}
+
+QString HyprInstance::request(const QString& command) const {
+  QLocalSocket socket;
+  socket.connectToServer(socketPath());
+  if (!socket.waitForConnected(kIpcTimeoutMs)) {
+    throw std::runtime_error(("cannot connect to Hyprland IPC socket " + socketPath().toStdString()));
+  }
+  const QByteArray requestBytes = command.toUtf8();
+  if (socket.write(requestBytes) != requestBytes.size() || !socket.waitForBytesWritten(kIpcTimeoutMs)) {
+    throw std::runtime_error("failed to write Hyprland IPC request");
+  }
+  QByteArray response;
+  QElapsedTimer timer;
+  timer.start();
+  while (socket.state() != QLocalSocket::UnconnectedState) {
+    if (socket.bytesAvailable() > 0) {
+      response += socket.readAll();
+      if (response.size() > kMaxResponseBytes) {
+        throw std::length_error("Hyprland IPC response exceeds 8 MiB");
+      }
+    }
+    if (socket.state() == QLocalSocket::UnconnectedState) {
+      break;
+    }
+    const int remaining = kIpcTimeoutMs - static_cast<int>(timer.elapsed());
+    if (remaining <= 0 || !socket.waitForReadyRead(remaining)) {
+      if (socket.state() == QLocalSocket::UnconnectedState) {
+        break;
+      }
+      throw std::runtime_error("timed out waiting for Hyprland IPC response");
+    }
+  }
+  if (socket.bytesAvailable() > 0) {
+    response += socket.readAll();
+  }
+  if (response.size() > kMaxResponseBytes) {
+    throw std::length_error("Hyprland IPC response exceeds 8 MiB");
+  }
+  return QString::fromUtf8(response);
+}
+
+void HyprInstance::dispatch(const QString& command) const {
+  const QString response = request(command).trimmed();
+  if (response != QStringLiteral("ok")) {
+    throw std::runtime_error(("Hyprland command `" + command.toStdString() +
+                              "` failed: " + response.toStdString()));
+  }
+}
+
+QJsonValue HyprInstance::requestJson(const QString& command) const {
+  QJsonParseError error;
+  const auto document = QJsonDocument::fromJson(request(QStringLiteral("j/") + command).toUtf8(), &error);
+  if (error.error != QJsonParseError::NoError) {
+    throw std::runtime_error(("invalid JSON from Hyprland: " + error.errorString().toStdString()));
+  }
+  return document.isArray() ? QJsonValue(document.array()) : QJsonValue(document.object());
+}
+
+QList<HyprMonitor> HyprInstance::monitors() const {
+  const auto value = requestJson(QStringLiteral("monitors all"));
+  if (!value.isArray()) {
+    throw std::invalid_argument("Hyprland monitor response is not an array");
+  }
+  QList<HyprMonitor> result;
+  for (const auto& monitor : value.toArray()) {
+    result.push_back(parseMonitor(monitor));
+  }
+  return result;
+}
+
+HyprOptionValue HyprInstance::getOption(const QString& name) const {
+  if (!validOptionName(name)) {
+    throw std::invalid_argument("invalid Hyprland option name");
+  }
+  const auto value = requestJson(QStringLiteral("getoption ") + name);
+  if (!value.isObject()) {
+    throw std::invalid_argument("Hyprland option response is not an object");
+  }
+  const auto object = value.toObject();
+  HyprOptionValue result;
+  result.option = object.value(QStringLiteral("option")).toString();
+  result.set = object.value(QStringLiteral("set")).toBool();
+  result.integer = optionalNumber<qint64>(object, QStringLiteral("int"));
+  result.real = optionalNumber<double>(object, QStringLiteral("float"));
+  if (object.value(QStringLiteral("str")).isString()) {
+    result.string = object.value(QStringLiteral("str")).toString();
+  }
+  if (object.value(QStringLiteral("bool")).isBool()) {
+    result.boolean = object.value(QStringLiteral("bool")).toBool();
+  }
+  return result;
+}
+
+void HyprInstance::createHeadlessOutput(const QString& name) const {
+  requireIdentifier(name, "output name");
+  dispatch(QStringLiteral("output create headless ") + name);
+}
+
+void HyprInstance::removeOutput(const QString& name) const {
+  requireIdentifier(name, "output name");
+  dispatch(QStringLiteral("output remove ") + name);
+}
+
+void HyprInstance::setDpms(const QString& monitor, bool on) const {
+  setDpmsIf(monitor, on, [] { return true; });
+}
+
+void HyprInstance::setDpmsIf(const QString& monitor, bool on,
+                             const std::function<bool()>& allowed) const {
+  requireIdentifier(monitor, "monitor name");
+  const QString action = on ? QStringLiteral("on") : QStringLiteral("off");
+  dispatchWithLuaFallback(QStringLiteral("dpms ") + action + QLatin1Char(' ') + monitor,
+                          QStringLiteral("hl.dsp.dpms({ action = \"") + action +
+                              QStringLiteral("\", monitor = \"") + monitor + QStringLiteral("\" })"),
+                          allowed);
+}
+
+void HyprInstance::setMonitorMode(const QString& name, quint32 width, quint32 height,
+                                 quint32 refreshHz, float scale) const {
+  requireIdentifier(name, "monitor name");
+  if (width == 0 || height == 0 || refreshHz == 0 || !std::isfinite(scale) || scale <= 0 || scale > 8) {
+    throw std::invalid_argument("invalid monitor mode or scale");
+  }
+  const QString mode = QStringLiteral("%1x%2@%3").arg(width).arg(height).arg(refreshHz);
+  const QString keyword = QStringLiteral("keyword monitor %1,%2,auto,%3").arg(name, mode, QString::number(scale));
+  try {
+    dispatch(keyword);
+  } catch (const std::runtime_error& error) {
+    if (!QString::fromUtf8(error.what()).contains(QStringLiteral("non-legacy"))) {
+      throw;
+    }
+    dispatch(QStringLiteral("eval hl.monitor({ output = \"%1\", mode = \"%2\", position = \"auto\", scale = %3 })")
+                 .arg(name, mode, QString::number(scale)));
+  }
+}
+
+void HyprInstance::dispatchWithLuaFallback(const QString& legacy, const QString& lua,
+                                           const std::function<bool()>& allowed) const {
+  if (!allowed()) {
+    return;
+  }
+  try {
+    dispatch(QStringLiteral("dispatch ") + legacy);
+  } catch (const std::runtime_error& error) {
+    if (!QString::fromUtf8(error.what()).contains(QStringLiteral("lua"))) {
+      throw;
+    }
+    if (allowed()) {
+      dispatch(QStringLiteral("dispatch ") + lua);
+    }
+  }
+}
+
+std::pair<quint32, quint32> cleanMode(quint32 width, quint32 height, float scale) {
+  if (width == 0 || height == 0 || !std::isfinite(scale) || scale <= 0 || scale > 8) {
+    throw std::invalid_argument("invalid dimensions or scale");
+  }
+  const double value = static_cast<double>(scale);
+  quint32 denominator = 0;
+  for (quint32 candidate = 1; candidate <= 8; ++candidate) {
+    const double numerator = value * static_cast<double>(candidate);
+    if (std::abs(numerator - std::round(numerator)) < 1e-4) {
+      denominator = candidate;
+      break;
+    }
+  }
+  if (denominator == 0) {
+    return {width, height};
+  }
+  const double scaledNumerator = value * denominator;
+  if (scaledNumerator > std::numeric_limits<quint32>::max()) {
+    throw std::invalid_argument("monitor scale numerator is too large");
+  }
+  const auto numerator = static_cast<quint32>(std::round(scaledNumerator));
+  if (numerator == 0) {
+    return {width, height};
+  }
+  const quint32 step = numerator % 2 == 0 ? numerator : 2 * numerator;
+  const auto fit = [step](quint32 dimension) {
+    return std::max(dimension - dimension % step, step);
+  };
+  return {fit(width), fit(height)};
+}
+
+}  // namespace gliff
