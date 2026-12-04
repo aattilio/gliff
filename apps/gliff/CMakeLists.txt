@@ -10,7 +10,9 @@ file(MAKE_DIRECTORY "${GLIFF_GENERATED_PROTOCOLS}")
 set(GLIFF_PROTOCOL_SOURCES)
 foreach(protocol IN ITEMS
     "${CMAKE_CURRENT_SOURCE_DIR}/protocols/virtual-keyboard-unstable-v1.xml"
-    "${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-virtual-pointer-unstable-v1.xml")
+    "${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-virtual-pointer-unstable-v1.xml"
+    "${CMAKE_CURRENT_SOURCE_DIR}/protocols/ext-image-capture-source-v1.xml"
+    "${CMAKE_CURRENT_SOURCE_DIR}/protocols/ext-image-copy-capture-v1.xml")
   get_filename_component(protocol_name "${protocol}" NAME_WE)
   set(protocol_header "${GLIFF_GENERATED_PROTOCOLS}/${protocol_name}-client-protocol.h")
   set(protocol_code "${GLIFF_GENERATED_PROTOCOLS}/${protocol_name}-protocol.c")
@@ -40,6 +42,8 @@ add_library(gliff-proto STATIC
   src/keymapwatcher.h
   src/message.cpp
   src/message.h
+  src/outputcapture.cpp
+  src/outputcapture.h
   src/sshprocess.cpp
   src/sshprocess.h
   src/virtualkeyboard.cpp
@@ -55,4 +59,4 @@ target_link_libraries(gliff-proto PUBLIC Qt6::Core Qt6::Network PkgConfig::XKBCO
 target_compile_options(gliff-proto PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 install(TARGETS gliff-proto ARCHIVE DESTINATION lib)
-install(FILES src/chroma.h src/color.h src/frame.h src/framedconnection.h src/hypripc.h src/keymap.h src/keymapwatcher.h src/message.h src/sshprocess.h src/virtualkeyboard.h src/virtualpointer.h DESTINATION include/gliff)
+install(FILES src/chroma.h src/color.h src/frame.h src/framedconnection.h src/hypripc.h src/keymap.h src/keymapwatcher.h src/message.h src/outputcapture.h src/sshprocess.h src/virtualkeyboard.h src/virtualpointer.h DESTINATION include/gliff)
