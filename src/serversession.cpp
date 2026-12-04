@@ -4,6 +4,7 @@
 #include "framedconnection.h"
 #include "hypripc.h"
 #include "serverhandshake.h"
+#include "softwareencoder.h"
 
 #include <QDateTime>
 
@@ -45,6 +46,40 @@ ServerSession::ServerSession(ServerHandshake* handshake,
 }
 
 ServerSession::~ServerSession() { releaseInput(); }
+
+bool ServerSession::sendVideoFrame(quint64 frameId, quint64 presentationTimeUs,
+                                   const EncodedVideoFrame& frame,
+                                   const QList<Rect>& damage) {
+  if (m_finished || !m_connection || frame.mainStream.isEmpty()) {
+    return false;
+  }
+  if (frame.mainStream.size() > static_cast<qsizetype>(kMaxPayload) ||
+      frame.auxiliaryStream.size() > static_cast<qsizetype>(kMaxPayload)) {
+    m_finished = true;
+    releaseInput();
+    emit failed(QStringLiteral("encoded Gliff frame exceeds the payload limit"));
+    return false;
+  }
+
+  VideoFrameInfo info;
+  info.frameId = frameId;
+  info.ptsUs = presentationTimeUs;
+  info.keyframe = frame.keyframe;
+  info.damage = damage;
+  info.dataLength = static_cast<quint32>(frame.mainStream.size());
+  info.auxiliaryLength = static_cast<quint32>(frame.auxiliaryStream.size());
+  QList<QByteArray> payloads{frame.mainStream};
+  if (!frame.auxiliaryStream.isEmpty()) {
+    payloads.push_back(frame.auxiliaryStream);
+  }
+  if (m_connection->sendMessage(makeServerVideoFrameMessage(info), payloads)) {
+    return true;
+  }
+  m_finished = true;
+  releaseInput();
+  emit failed(QStringLiteral("could not send encoded Gliff video frame"));
+  return false;
+}
 
 void ServerSession::handleControl(ClientControl control) {
   if (m_finished) return;
