@@ -27,6 +27,8 @@ foreach(protocol IN ITEMS
 endforeach()
 
 add_library(gliff-proto STATIC
+  src/captureworker.cpp
+  src/captureworker.h
   src/clientinput.cpp
   src/clientinput.h
   src/chroma.cpp
@@ -70,4 +72,4 @@ target_link_libraries(gliff-proto PUBLIC Qt6::Core Qt6::Network PkgConfig::XKBCO
 target_compile_options(gliff-proto PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 install(TARGETS gliff-proto ARCHIVE DESTINATION lib)
-install(FILES src/clientinput.h src/chroma.h src/color.h src/frame.h src/framedconnection.h src/hypripc.h src/keymap.h src/keymapwatcher.h src/message.h src/outputcapture.h src/serverhandshake.h src/serversession.h src/softwareencoder.h src/stdioiodevice.h src/sshprocess.h src/virtualkeyboard.h src/virtualpointer.h DESTINATION include/gliff)
+install(FILES src/captureworker.h src/clientinput.h src/chroma.h src/color.h src/frame.h src/framedconnection.h src/hypripc.h src/keymap.h src/keymapwatcher.h src/message.h src/outputcapture.h src/serverhandshake.h src/serversession.h src/softwareencoder.h src/stdioiodevice.h src/sshprocess.h src/virtualkeyboard.h src/virtualpointer.h DESTINATION include/gliff)
