@@ -10,6 +10,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <poll.h>
 #include <stdexcept>
 #include <string>
@@ -188,6 +189,64 @@ void syncDone(void* data, wl_callback* callback, quint32) {
 
 const wl_callback_listener kSyncListener{.done = syncDone};
 
+template <typename Ready>
+void dispatchUntil(CaptureState& state, Ready ready, const char* operation,
+                   std::optional<std::chrono::milliseconds> timeout =
+                       std::chrono::seconds(5)) {
+  const auto deadline = timeout
+      ? std::optional(std::chrono::steady_clock::now() + *timeout)
+      : std::nullopt;
+  while (!ready()) {
+    while (wl_display_prepare_read(state.display) != 0) {
+      if (wl_display_dispatch_pending(state.display) < 0) {
+        throw std::runtime_error(std::string(operation) + ": " + strerror(errno));
+      }
+      if (ready()) break;
+    }
+    if (ready()) break;
+    if (wl_display_flush(state.display) < 0 && errno != EAGAIN) {
+      const int error = errno;
+      wl_display_cancel_read(state.display);
+      throw std::runtime_error(std::string(operation) + ": " + strerror(error));
+    }
+    int timeoutMs = -1;
+    if (deadline) {
+      const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+          *deadline - std::chrono::steady_clock::now()).count();
+      if (remaining <= 0) {
+        wl_display_cancel_read(state.display);
+        throw std::runtime_error(std::string(operation) + ": timed out");
+      }
+      timeoutMs = static_cast<int>(remaining);
+    }
+    pollfd fd{wl_display_get_fd(state.display), POLLIN, 0};
+    const int pollResult = poll(&fd, 1, timeoutMs);
+    if (pollResult < 0) {
+      const int error = errno;
+      wl_display_cancel_read(state.display);
+      if (error == EINTR) continue;
+      throw std::runtime_error(std::string(operation) + ": " + strerror(error));
+    }
+    if (pollResult == 0) {
+      wl_display_cancel_read(state.display);
+      throw std::runtime_error(std::string(operation) + ": timed out");
+    }
+    if (fd.revents & POLLIN) {
+      if (wl_display_read_events(state.display) < 0) {
+        throw std::runtime_error(std::string(operation) + ": " + strerror(errno));
+      }
+    } else {
+      wl_display_cancel_read(state.display);
+    }
+    if (fd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+      throw std::runtime_error(std::string(operation) + ": Wayland display disconnected");
+    }
+    if (wl_display_dispatch_pending(state.display) < 0) {
+      throw std::runtime_error(std::string(operation) + ": " + strerror(errno));
+    }
+  }
+}
+
 void requireRoundtrip(CaptureState& state, const char* operation) {
   bool done = false;
   wl_callback* callback = wl_display_sync(state.display);
@@ -195,55 +254,9 @@ void requireRoundtrip(CaptureState& state, const char* operation) {
     if (callback) wl_callback_destroy(callback);
     throw std::runtime_error(std::string(operation) + ": cannot synchronize Wayland requests");
   }
-
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
   try {
-    while (!done) {
-      while (wl_display_prepare_read(state.display) != 0) {
-        if (wl_display_dispatch_pending(state.display) < 0) {
-          throw std::runtime_error(std::string(operation) + ": " + strerror(errno));
-        }
-        if (done) break;
-      }
-      if (done) break;
-      if (wl_display_flush(state.display) < 0 && errno != EAGAIN) {
-        wl_display_cancel_read(state.display);
-        throw std::runtime_error(std::string(operation) + ": " + strerror(errno));
-      }
-      const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
-          deadline - std::chrono::steady_clock::now()).count();
-      if (remaining <= 0) {
-        wl_display_cancel_read(state.display);
-        throw std::runtime_error(std::string(operation) + ": timed out");
-      }
-      pollfd fd{wl_display_get_fd(state.display), POLLIN, 0};
-      const int ready = poll(&fd, 1, static_cast<int>(remaining));
-      if (ready < 0) {
-        const int error = errno;
-        wl_display_cancel_read(state.display);
-        if (error == EINTR) continue;
-        throw std::runtime_error(std::string(operation) + ": " + strerror(error));
-      }
-      if (ready == 0) {
-        wl_display_cancel_read(state.display);
-        throw std::runtime_error(std::string(operation) + ": timed out");
-      }
-      if (fd.revents & POLLIN) {
-        if (wl_display_read_events(state.display) < 0) {
-          throw std::runtime_error(std::string(operation) + ": " + strerror(errno));
-        }
-      } else {
-        wl_display_cancel_read(state.display);
-      }
-      if (fd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
-        throw std::runtime_error(std::string(operation) + ": Wayland display disconnected");
-      }
-      if (wl_display_dispatch_pending(state.display) < 0) {
-        throw std::runtime_error(std::string(operation) + ": " + strerror(errno));
-      }
-    }
+    dispatchUntil(state, [&done] { return done; }, operation);
   } catch (...) {
-    // The done event destroys this callback; before then it remains ours.
     if (!done) wl_callback_destroy(callback);
     throw;
   }
@@ -277,27 +290,42 @@ void cleanup(CaptureState& state, ext_image_copy_capture_frame_v1* frame,
 
 }  // namespace
 
-CapturedOutputFrame OutputCapture::capture(const QString& outputName) {
-  if (outputName.isEmpty()) {
-    throw std::invalid_argument("output name must not be empty");
-  }
-
+struct OutputCapture::Impl {
   CaptureState state;
-  state.wantedOutput = outputName;
-  state.display = wl_display_connect(nullptr);
-  if (!state.display) {
-    throw std::runtime_error("cannot connect to the Wayland display");
-  }
-
   ext_image_capture_source_v1* source = nullptr;
   ext_image_copy_capture_session_v1* session = nullptr;
   ext_image_copy_capture_frame_v1* frame = nullptr;
   wl_buffer* buffer = nullptr;
-  wl_output* selectedOutput = nullptr;
   int fd = -1;
   void* mapping = MAP_FAILED;
   size_t mappingSize = 0;
-  try {
+  quint32 stride = 0;
+  quint32 bufferWidth = 0;
+  quint32 bufferHeight = 0;
+  quint32 bufferFormat = 0;
+  bool usable = true;
+  bool firstFrame = true;
+
+  explicit Impl(const QString& outputName) {
+    if (outputName.isEmpty()) {
+      throw std::invalid_argument("output name must not be empty");
+    }
+    state.wantedOutput = outputName;
+    state.display = wl_display_connect(nullptr);
+    if (!state.display) {
+      throw std::runtime_error("cannot connect to the Wayland display");
+    }
+    try {
+      initialize();
+    } catch (...) {
+      release();
+      throw;
+    }
+  }
+
+  ~Impl() { release(); }
+
+  void initialize() {
     state.registry = wl_display_get_registry(state.display);
     if (!state.registry ||
         wl_registry_add_listener(state.registry, &kRegistryListener, &state) < 0) {
@@ -309,23 +337,22 @@ CapturedOutputFrame OutputCapture::capture(const QString& outputName) {
     }
 
     const auto selected = std::find_if(state.outputs.begin(), state.outputs.end(),
-        [&state](const std::unique_ptr<CaptureState::Output>& output) {
+        [&state = state](const std::unique_ptr<CaptureState::Output>& output) {
           return output->name == state.wantedOutput;
         });
-    if (selected != state.outputs.end()) selectedOutput = (*selected)->proxy;
-    if (!selectedOutput) throw std::runtime_error("requested Wayland output is unavailable");
+    if (selected == state.outputs.end()) {
+      throw std::runtime_error("requested Wayland output is unavailable");
+    }
 
     source = ext_output_image_capture_source_manager_v1_create_source(
-        state.sourceManager, selectedOutput);
+        state.sourceManager, (*selected)->proxy);
     if (!source) throw std::runtime_error("cannot create output capture source");
     session = ext_image_copy_capture_manager_v1_create_session(
         state.captureManager, source, 0);
-    if (!session) {
-      throw std::runtime_error("cannot create output capture session");
-    }
+    if (!session) throw std::runtime_error("cannot create output capture session");
     if (ext_image_copy_capture_session_v1_add_listener(session, &kSessionListener,
                                                        &state) < 0) {
-      throw std::runtime_error("cannot create output capture session");
+      throw std::runtime_error("cannot listen for capture constraints");
     }
     requireRoundtrip(state, "reading capture constraints");
     if (!state.constraintsDone || state.frameFailed) {
@@ -334,13 +361,18 @@ CapturedOutputFrame OutputCapture::capture(const QString& outputName) {
     if (!state.width || !state.height || !state.hasShmFormat) {
       throw std::runtime_error("compositor offers no supported wl_shm capture format");
     }
-    const quint64 stride = static_cast<quint64>(state.width) * 4;
-    const quint64 bytes = stride * state.height;
-    if (stride > std::numeric_limits<quint32>::max() || bytes > kMaxCaptureBytes ||
+
+    const quint64 rowBytes = static_cast<quint64>(state.width) * 4;
+    const quint64 bytes = rowBytes * state.height;
+    if (rowBytes > std::numeric_limits<quint32>::max() || bytes > kMaxCaptureBytes ||
         bytes > std::numeric_limits<off_t>::max()) {
       throw std::runtime_error("captured output exceeds Gliff's 512 MiB limit");
     }
-
+    stride = static_cast<quint32>(rowBytes);
+    bufferWidth = state.width;
+    bufferHeight = state.height;
+    bufferFormat = state.shmFormat;
+    mappingSize = static_cast<size_t>(bytes);
     fd = createMemfd();
     if (ftruncate(fd, static_cast<off_t>(bytes)) < 0) {
       throw std::runtime_error(std::string("sizing capture buffer failed: ") + strerror(errno));
@@ -352,52 +384,85 @@ CapturedOutputFrame OutputCapture::capture(const QString& outputName) {
                                        static_cast<int>(stride), state.shmFormat);
     wl_shm_pool_destroy(pool);
     if (!buffer) throw std::runtime_error("cannot create capture buffer");
-    mapping = mmap(nullptr, static_cast<size_t>(bytes), PROT_READ | PROT_WRITE,
-                   MAP_SHARED, fd, 0);
+    mapping = mmap(nullptr, mappingSize, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (mapping == MAP_FAILED) {
       throw std::runtime_error(std::string("mapping capture buffer failed: ") + strerror(errno));
     }
-    mappingSize = static_cast<size_t>(bytes);
+  }
 
-    frame = ext_image_copy_capture_session_v1_create_frame(session);
-    if (!frame || ext_image_copy_capture_frame_v1_add_listener(frame, &kFrameListener,
-                                                                &state) < 0) {
-      throw std::runtime_error("cannot create capture frame");
-    }
-    ext_image_copy_capture_frame_v1_attach_buffer(frame, buffer);
-    ext_image_copy_capture_frame_v1_damage_buffer(
-        frame, 0, 0, static_cast<qint32>(state.width), static_cast<qint32>(state.height));
-    ext_image_copy_capture_frame_v1_capture(frame);
-    requireRoundtrip(state, "capturing output");
-    if (!state.frameReady || state.frameFailed) {
-      throw std::runtime_error("compositor failed to capture output");
-    }
-
-    CapturedOutputFrame result;
-    result.width = state.width;
-    result.height = state.height;
-    result.stride = static_cast<quint32>(stride);
-    result.transform = state.transform;
-    result.presentationTimeNs =
-        ((static_cast<quint64>(state.presentationHi) << 32) | state.presentationLo) *
-            1'000'000'000ULL +
-        state.presentationNs;
-    result.pixels = QByteArray(static_cast<const char*>(mapping),
-                               static_cast<qsizetype>(bytes));
-    munmap(mapping, mappingSize);
-    mapping = MAP_FAILED;
-    mappingSize = 0;
-    close(fd);
-    fd = -1;
-    cleanup(state, frame, buffer, session, source);
-    state.display = nullptr;
-    return result;
-  } catch (...) {
+  void release() {
     if (mapping != MAP_FAILED) munmap(mapping, mappingSize);
     if (fd >= 0) close(fd);
     cleanup(state, frame, buffer, session, source);
-    throw;
+    frame = nullptr;
+    buffer = nullptr;
+    session = nullptr;
+    source = nullptr;
+    state.display = nullptr;
   }
-}
+
+  CapturedOutputFrame captureNext() {
+    if (!usable) throw std::logic_error("output capture session is no longer usable");
+    if (frame) throw std::logic_error("a capture frame is already in flight");
+    state.frameReady = false;
+    state.frameFailed = false;
+    state.transform = 0;
+    state.presentationHi = 0;
+    state.presentationLo = 0;
+    state.presentationNs = 0;
+    frame = ext_image_copy_capture_session_v1_create_frame(session);
+    if (!frame || ext_image_copy_capture_frame_v1_add_listener(frame, &kFrameListener,
+                                                                &state) < 0) {
+      if (frame) ext_image_copy_capture_frame_v1_destroy(frame);
+      frame = nullptr;
+      throw std::runtime_error("cannot create capture frame");
+    }
+    try {
+      ext_image_copy_capture_frame_v1_attach_buffer(frame, buffer);
+      ext_image_copy_capture_frame_v1_damage_buffer(
+          frame, 0, 0, static_cast<qint32>(state.width), static_cast<qint32>(state.height));
+      ext_image_copy_capture_frame_v1_capture(frame);
+      dispatchUntil(state, [this] { return state.frameReady || state.frameFailed; },
+                    "waiting for captured frame",
+                    firstFrame ? std::optional(std::chrono::milliseconds(5000))
+                               : std::nullopt);
+      if (!state.frameReady || state.frameFailed) {
+        throw std::runtime_error("compositor failed to capture output");
+      }
+      if (state.width != bufferWidth || state.height != bufferHeight ||
+          !state.hasShmFormat || state.shmFormat != bufferFormat) {
+        throw std::runtime_error("output capture constraints changed; recreate the capture session");
+      }
+
+      CapturedOutputFrame result;
+      result.width = state.width;
+      result.height = state.height;
+      result.stride = stride;
+      result.transform = state.transform;
+      result.presentationTimeNs =
+          ((static_cast<quint64>(state.presentationHi) << 32) | state.presentationLo) *
+              1'000'000'000ULL +
+          state.presentationNs;
+      result.pixels = QByteArray(static_cast<const char*>(mapping),
+                                 static_cast<qsizetype>(mappingSize));
+      firstFrame = false;
+      ext_image_copy_capture_frame_v1_destroy(frame);
+      frame = nullptr;
+      return result;
+    } catch (...) {
+      usable = false;
+      ext_image_copy_capture_frame_v1_destroy(frame);
+      frame = nullptr;
+      throw;
+    }
+  }
+};
+
+OutputCapture::OutputCapture(const QString& outputName)
+    : m_impl(std::make_unique<Impl>(outputName)) {}
+
+OutputCapture::~OutputCapture() = default;
+
+CapturedOutputFrame OutputCapture::captureNext() { return m_impl->captureNext(); }
 
 }  // namespace gliff
