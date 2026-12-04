@@ -51,8 +51,7 @@ Item {
 
     Repeater {
         model: {
-            backend.generation;
-            return backend.formFieldsForPage(page.pageIndex);
+            return backend.generation >= 0 ? backend.formFieldsForPage(page.pageIndex) : [];
         }
         delegate: Item {
             id: fieldRoot
@@ -62,8 +61,7 @@ Item {
             width: Math.max(1, modelData.width * page.width)
             height: Math.max(1, modelData.height * page.height)
             property var liveValue: {
-                backend.formsRevision;
-                return backend.formFieldValue(modelData.id);
+                return backend.formsRevision >= 0 ? backend.formFieldValue(modelData.id) : undefined;
             }
 
             TextField {

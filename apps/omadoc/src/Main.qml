@@ -50,7 +50,7 @@ ApplicationWindow {
                 enabled: backend.canSaveForms
                 onClicked: window.savePicker()
             }
-            Rectangle { Layout.fillHeight: true; width: 1; color: theme.foreground; opacity: 0.25 }
+            Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: theme.foreground; opacity: 0.25 }
 
             ToolButton { text: "−"; enabled: backend.hasDocument; onClicked: window.zoom = Math.max(0.5, window.zoom - 0.1) }
             Label { text: Math.round(window.zoom * 100) + "%"; Layout.minimumWidth: 48; horizontalAlignment: Text.AlignHCenter }
