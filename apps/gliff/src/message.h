@@ -119,6 +119,22 @@ struct VideoFrameInfo {
   quint32 auxiliaryLength = 0;
 };
 
+struct CursorShapeInfo {
+  quint32 id = 0;
+  quint32 width = 0;
+  quint32 height = 0;
+  qint32 hotX = 0;
+  qint32 hotY = 0;
+  quint32 argbLength = 0;
+};
+
+struct CursorPositionInfo {
+  double x = 0;
+  double y = 0;
+  quint32 shapeId = 0;
+  bool visible = false;
+};
+
 struct ClipboardFile {
   QString path;
   quint64 size = 0;
@@ -162,6 +178,14 @@ struct ProtocolMessage {
 [[nodiscard]] ProtocolMessage makeByeMessage();
 [[nodiscard]] ProtocolMessage makeKeymapMessage(const QString& keymap);
 [[nodiscard]] std::optional<ServerHelloAck> parseServerHelloAck(
+    const ProtocolMessage& message);
+[[nodiscard]] std::optional<StreamConfig> parseServerStreamConfig(
+    const ProtocolMessage& message);
+[[nodiscard]] std::optional<VideoFrameInfo> parseServerVideoFrame(
+    const ProtocolMessage& message);
+[[nodiscard]] std::optional<CursorShapeInfo> parseServerCursorShape(
+    const ProtocolMessage& message);
+[[nodiscard]] std::optional<CursorPositionInfo> parseServerCursorPosition(
     const ProtocolMessage& message);
 [[nodiscard]] ProtocolMessage makeServerHelloAck(
     const SessionInfo& session, const QList<OutputInfo>& outputs,
