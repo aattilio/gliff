@@ -206,7 +206,8 @@ void KeymapWatcher::stop() {
     return;
   }
   const uint64_t wake = 1;
-  (void)write(m_state->wakeFd, &wake, sizeof(wake));
+  const auto wakeResult = write(m_state->wakeFd, &wake, sizeof(wake));
+  (void)wakeResult;
 }
 
 void KeymapWatcher::run(const std::shared_ptr<State>& watcher) {
