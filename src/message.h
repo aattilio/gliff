@@ -13,6 +13,10 @@
 namespace gliff {
 
 inline constexpr quint16 kProtocolVersion = 1;
+inline constexpr quint16 kErrorVersion = 1;
+inline constexpr quint16 kErrorNoChroma = 2;
+inline constexpr quint16 kErrorNoCodec = 3;
+inline constexpr quint16 kErrorSetup = 256;
 
 enum class MessageDirection { Client, Server };
 
@@ -88,6 +92,11 @@ struct ClientHello {
   quint16 version = kProtocolVersion;
   QString keymap;
   ClientCaps caps;
+};
+
+struct ClientGreeting {
+  quint16 version = 0;
+  std::optional<ClientHello> currentVersionHello;
 };
 
 struct ServerHelloAck {
@@ -212,6 +221,8 @@ struct ProtocolMessage {
 };
 
 [[nodiscard]] ProtocolMessage makeClientHello(const ClientHello& hello);
+[[nodiscard]] std::optional<ClientGreeting> parseClientGreeting(
+    const ProtocolMessage& message);
 [[nodiscard]] std::optional<ClientHello> parseClientHello(
     const ProtocolMessage& message);
 [[nodiscard]] std::optional<ClientControl> parseClientControl(
@@ -289,6 +300,9 @@ void validateProtocolPayload(const ProtocolMessage& message,
 
 [[nodiscard]] bool isKnownMessageVariant(MessageDirection direction,
                                          quint64 variant) noexcept;
+[[nodiscard]] bool isIncompatibleError(quint16 code) noexcept;
+[[nodiscard]] QString versionMismatch(quint16 clientVersion,
+                                     quint16 serverVersion);
 
 }  // namespace gliff
 
