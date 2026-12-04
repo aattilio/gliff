@@ -3,6 +3,7 @@
 #include "message.h"
 
 #include <QByteArray>
+#include <QMetaType>
 #include <QtGlobal>
 
 #include <cstddef>
@@ -48,3 +49,5 @@ class SoftwareEncoder final {
 };
 
 }  // namespace gliff
+
+Q_DECLARE_METATYPE(gliff::EncodedVideoFrame)
