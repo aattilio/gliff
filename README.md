@@ -21,6 +21,8 @@ A single source repository for Omarchy's desktop apps. Every app stays a separat
 
 Omadoc is the native C++ PDF reader intended to replace Papers, and Omadisk is the native C++ disk utility intended to replace GNOME Disks. Gliff remains to be rewritten from Rust in C++, and the GNOME Keyring replacement remains to be built. GTK applications and freedesktop portal protocols remain supported, with no KDE components.
 
+Gliff's C++ port is in progress under `apps/gliff/`. The first ported component is its AVC444 chroma conversion library; the Rust client, server, transport, and codec pipeline have not yet been replaced.
+
 The imported projects retain their upstream Git histories and license files. This local repository is not published or pushed.
 
 ## Build one app

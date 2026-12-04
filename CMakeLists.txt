@@ -3,12 +3,13 @@ project(omarchy_apps LANGUAGES C CXX)
 
 set(OMARCHY_APP "" CACHE STRING "Build one app from the Omarchy apps monorepo")
 set_property(CACHE OMARCHY_APP PROPERTY STRINGS
-  fantasi flowtunes folio hype monologue omadoc omadisk omacalc omacut omasnap omaview omawrite plain signed)
+  fantasi flowtunes folio gliff hype monologue omadoc omadisk omacalc omacut omasnap omaview omawrite plain signed)
 
 set(omarchy_apps
   fantasi
   flowtunes
   folio
+  gliff
   hype
   monologue
   omadoc
