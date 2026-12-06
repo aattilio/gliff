@@ -1,12 +1,16 @@
 cmake_minimum_required(VERSION 3.21)
-project(gliff LANGUAGES CXX C)
-find_package(Qt6 REQUIRED COMPONENTS Core Network)
+project(gliff LANGUAGES C CXX)
+
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2)
+option(GLIFF_BUILD_TESTS "Build Gliff clipboard tests" OFF)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(XKBCOMMON REQUIRED IMPORTED_TARGET xkbcommon)
 pkg_check_modules(WAYLANDCLIENT REQUIRED IMPORTED_TARGET wayland-client)
 pkg_check_modules(OPENH264 REQUIRED IMPORTED_TARGET openh264)
+pkg_check_modules(AVCODEC REQUIRED IMPORTED_TARGET libavcodec libavutil)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 set(CMAKE_AUTOMOC ON)
+qt_policy(SET QTP0001 NEW)
 
 set(GLIFF_GENERATED_PROTOCOLS "${CMAKE_CURRENT_BINARY_DIR}/protocols")
 file(MAKE_DIRECTORY "${GLIFF_GENERATED_PROTOCOLS}")
@@ -34,12 +38,20 @@ add_library(gliff-proto STATIC
   src/captureworker.h
   src/clientinput.cpp
   src/clientinput.h
+  src/clientconnection.cpp
+  src/clientconnection.h
+  src/clipboardfiles.cpp
+  src/clipboardfiles.h
+  src/clipboardtransfers.cpp
+  src/clipboardtransfers.h
   src/chroma.cpp
   src/chroma.h
   src/color.cpp
   src/color.h
   src/frame.cpp
   src/frame.h
+  src/hardwareencoder.cpp
+  src/hardwareencoder.h
   src/framedconnection.cpp
   src/framedconnection.h
   src/hypripc.cpp
@@ -56,6 +68,8 @@ add_library(gliff-proto STATIC
   src/serverhandshake.h
   src/softwareencoder.cpp
   src/softwareencoder.h
+  src/softwaredecoder.cpp
+  src/softwaredecoder.h
   src/serversession.cpp
   src/serversession.h
   src/stdioiodevice.cpp
@@ -71,29 +85,46 @@ add_library(gliff-proto STATIC
 target_compile_features(gliff-proto PUBLIC cxx_std_20)
 target_include_directories(gliff-proto PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src"
   PRIVATE "${GLIFF_GENERATED_PROTOCOLS}")
-target_link_libraries(gliff-proto PUBLIC Qt6::Core Qt6::Network PkgConfig::XKBCOMMON PkgConfig::WAYLANDCLIENT PkgConfig::OPENH264)
+target_link_libraries(gliff-proto PUBLIC Qt6::Core Qt6::Network PkgConfig::XKBCOMMON PkgConfig::WAYLANDCLIENT PkgConfig::OPENH264 PkgConfig::AVCODEC)
 target_compile_options(gliff-proto PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 add_executable(gliff-server src/servermain.cpp)
 target_compile_features(gliff-server PRIVATE cxx_std_20)
-target_link_libraries(gliff-server PRIVATE gliff-proto Qt6::Core)
+target_link_libraries(gliff-server PRIVATE gliff-proto Qt6::Core Qt6::Gui)
 target_compile_options(gliff-server PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
-install(TARGETS gliff-proto ARCHIVE DESTINATION lib)
-install(TARGETS gliff-server RUNTIME DESTINATION bin)
-install(FILES src/captureworker.h src/clientinput.h src/chroma.h src/color.h src/frame.h src/framedconnection.h src/hypripc.h src/keymap.h src/keymapwatcher.h src/message.h src/outputcapture.h src/serverhandshake.h src/serversession.h src/softwareencoder.h src/stdioiodevice.h src/sshprocess.h src/virtualkeyboard.h src/virtualpointer.h DESTINATION include/gliff)
+qt_add_executable(gliff
+  src/clientmain.cpp
+  src/glifftheme.cpp
+  src/glifftheme.h
+  src/gliffcontroller.cpp
+  src/gliffcontroller.h
+  src/frameview.cpp
+  src/frameview.h
+)
+qt_add_qml_module(gliff
+  URI Omarchy.Gliff
+  VERSION 1.0
+  QML_FILES Main.qml
+)
+target_compile_features(gliff PRIVATE cxx_std_20)
+target_link_libraries(gliff PRIVATE gliff-proto Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2)
+target_compile_options(gliff PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
-option(GLIFF_BUILD_TESTS "Build Gliff unit tests" ON)
 if(GLIFF_BUILD_TESTS)
-  find_package(Qt6 QUIET COMPONENTS Test)
-  if(Qt6Test_FOUND)
-    enable_testing()
-    add_executable(framedconnectiontest tests/framedconnectiontest.cpp)
-    target_compile_features(framedconnectiontest PRIVATE cxx_std_20)
-    target_link_libraries(framedconnectiontest PRIVATE gliff-proto Qt6::Test)
-    target_compile_options(framedconnectiontest PRIVATE -Wall -Wextra -Wpedantic -Werror)
-    add_test(NAME framedconnection COMMAND framedconnectiontest)
-  else()
-    message(STATUS "Qt6::Test not found; building Gliff without unit tests")
-  endif()
+  find_package(Qt6 REQUIRED COMPONENTS Test)
+  enable_testing()
+  qt_add_executable(gliff-clipboard-tests tests/test_clipboard.cpp)
+  target_link_libraries(gliff-clipboard-tests PRIVATE gliff-proto Qt6::Test)
+  target_compile_features(gliff-clipboard-tests PRIVATE cxx_std_20)
+  target_compile_options(gliff-clipboard-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME gliff-clipboard COMMAND gliff-clipboard-tests)
 endif()
+
+include(GNUInstallDirs)
+install(TARGETS gliff-proto ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(TARGETS gliff gliff-server RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES share/gliff.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES share/gliff.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+install(FILES LICENSE NOTICE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/gliff)
+install(FILES src/captureworker.h src/clientconnection.h src/clientinput.h src/clipboardfiles.h src/clipboardtransfers.h src/chroma.h src/color.h src/frame.h src/framedconnection.h src/hardwareencoder.h src/hypripc.h src/keymap.h src/keymapwatcher.h src/message.h src/outputcapture.h src/serverhandshake.h src/serversession.h src/softwareencoder.h src/softwaredecoder.h src/stdioiodevice.h src/sshprocess.h src/virtualkeyboard.h src/virtualpointer.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/gliff)

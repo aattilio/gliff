@@ -11,9 +11,8 @@ namespace gliff {
 
 class OutputCapture;
 
-// Captures and encodes on its owning worker thread. Backpressure comes from
-// the transport: the consumer drops encoded frames while the write queue is
-// saturated and calls requestKeyframe once the link recovers.
+// Captures and encodes on its owning worker thread. Connect frameEncoded to
+// the session with a blocking queued connection to provide backpressure.
 class CaptureWorker final : public QObject {
   Q_OBJECT
 
@@ -23,9 +22,6 @@ class CaptureWorker final : public QObject {
 
   // Safe from another thread; wakes an idle Wayland capture immediately.
   void requestStop() noexcept;
-
-  // Safe from another thread; forces the next encoded frame to be a keyframe,
-  // whether to satisfy a client request or to resync after dropped frames.
   void requestKeyframe() noexcept;
 
  public slots:
