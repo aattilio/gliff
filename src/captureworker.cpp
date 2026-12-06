@@ -6,6 +6,8 @@
 #include <QMetaType>
 #include <QDebug>
 
+#include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <exception>
 #include <memory>
@@ -39,6 +41,10 @@ void CaptureWorker::requestKeyframe() noexcept {
   m_keyframeRequested.store(true, std::memory_order_release);
 }
 
+void CaptureWorker::setOutputSpaceProbe(std::function<bool()> probe) {
+  m_outputSpaceProbe = std::move(probe);
+}
+
 void CaptureWorker::run() {
   quint64 frameId = 0;
   std::unique_ptr<OutputCapture> capture;
@@ -62,6 +68,10 @@ void CaptureWorker::run() {
       }
     }
 
+    const auto frameInterval =
+        std::chrono::microseconds(1'000'000ULL /
+                                  std::max(1U, m_settings.framerate));
+    auto lastEncode = std::chrono::steady_clock::time_point{};
     while (!m_stopRequested.load(std::memory_order_acquire)) {
       const auto image = capture->captureNext();
       if (m_stopRequested.load(std::memory_order_acquire)) {
@@ -73,6 +83,19 @@ void CaptureWorker::run() {
       if (image.width != m_settings.width || image.height != m_settings.height) {
         throw std::runtime_error("captured output size differs from the encoder configuration");
       }
+      // Enforce the advertised frame rate: a 60 Hz output must not produce
+      // more than fMaxFrameRate encoded frames per second.
+      const auto now = std::chrono::steady_clock::now();
+      if (now - lastEncode < frameInterval) {
+        continue;
+      }
+      // Gate encoding on available output space instead of queueing without
+      // bound on a slow link; resynchronize with a keyframe when sending resumes.
+      if (m_outputSpaceProbe && !m_outputSpaceProbe()) {
+        m_keyframeRequested.store(true, std::memory_order_release);
+        continue;
+      }
+      lastEncode = now;
       const auto* pixels = reinterpret_cast<const std::uint8_t*>(image.pixels.constData());
       const std::span<const std::uint8_t> bgra(
           pixels, static_cast<std::size_t>(image.pixels.size()));

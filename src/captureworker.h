@@ -5,6 +5,7 @@
 #include <QObject>
 
 #include <atomic>
+#include <functional>
 #include <mutex>
 
 namespace gliff {
@@ -23,6 +24,9 @@ class CaptureWorker final : public QObject {
   // Safe from another thread; wakes an idle Wayland capture immediately.
   void requestStop() noexcept;
   void requestKeyframe() noexcept;
+  // Called on the worker thread before each encode; returning false means the
+  // output pipe is backed up and the frame should be dropped.
+  void setOutputSpaceProbe(std::function<bool()> probe);
 
  public slots:
   void run();
@@ -39,6 +43,7 @@ class CaptureWorker final : public QObject {
   ChromaMode m_chroma;
   std::atomic_bool m_stopRequested = false;
   std::atomic_bool m_keyframeRequested = false;
+  std::function<bool()> m_outputSpaceProbe;
   std::mutex m_captureMutex;
   OutputCapture* m_capture = nullptr;
 };

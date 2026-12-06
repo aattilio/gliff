@@ -35,6 +35,10 @@ namespace {
 
 using namespace gliff;
 
+// Queued video bytes beyond which the encoder pauses instead of queueing
+// without bound on a slow link (well below StdioDevice's 256 MiB limit).
+constexpr qint64 kMaxInflightVideoBytes = 64 * 1024 * 1024;
+
 class StdioServer final : public QObject {
   Q_OBJECT
 
@@ -51,7 +55,7 @@ class StdioServer final : public QObject {
         m_handshake(&m_connection) {
     connect(&m_captureThread, &QThread::finished, this, [this] {
       m_worker = nullptr;
-      if (m_pendingResize) {
+      if (m_pendingResize && !m_disconnecting) {
         const auto [width, height, scale] = *m_pendingResize;
         m_pendingResize.reset();
         try {
@@ -66,25 +70,27 @@ class StdioServer final : public QObject {
           std::fprintf(stderr, "gliff-server: resize failed: %s\n", error.what());
         }
       }
-      QCoreApplication::quit();
+      // Never restart capture once shutdown begins (e.g. stdin reached EOF).
+      m_pendingResize.reset();
+      drainAndQuit();
     });
     connect(&m_handshake, &ServerHandshake::helloReceived, this,
             &StdioServer::prepareSession);
     connect(&m_handshake, &ServerHandshake::failed, this,
             [this](const QString& message) {
               std::fprintf(stderr, "gliff-server: %s\n", qPrintable(message));
+              m_disconnecting = true;
               stopCapture();
-              if (!m_captureThread.isRunning()) QCoreApplication::quit();
             });
     connect(&m_device, &StdioDevice::inputClosed, this, [this] {
+      m_disconnecting = true;
       stopCapture();
-      if (!m_captureThread.isRunning()) QCoreApplication::quit();
     });
     connect(&m_device, &StdioDevice::failed, this,
             [this](const QString& message) {
               std::fprintf(stderr, "gliff-server: %s\n", qPrintable(message));
+              m_disconnecting = true;
               stopCapture();
-              if (!m_captureThread.isRunning()) QCoreApplication::quit();
             });
   }
 
@@ -202,10 +208,14 @@ class StdioServer final : public QObject {
         offerClipboardContents();
       }
       connect(m_session.get(), &ServerSession::finished, this,
-              [this] { stopCapture(); });
+              [this] {
+                m_disconnecting = true;
+                stopCapture();
+              });
       connect(m_session.get(), &ServerSession::failed, this,
               [this](const QString& message) {
                 std::fprintf(stderr, "gliff-server: %s\n", qPrintable(message));
+                m_disconnecting = true;
                 stopCapture();
               });
       connect(m_session.get(), &ServerSession::resizeRequested, this,
@@ -468,6 +478,9 @@ class StdioServer final : public QObject {
                                   m_lowBandwidth ? 2'000'000U : 8'000'000U,
                                   30},
           m_chroma);
+      worker->setOutputSpaceProbe([this] {
+        return m_device.inflightBytes() <= kMaxInflightVideoBytes;
+      });
       worker->moveToThread(&m_captureThread);
       connect(&m_captureThread, &QThread::started, worker, &CaptureWorker::run);
       connect(worker, &CaptureWorker::frameEncoded, this,
@@ -489,7 +502,14 @@ class StdioServer final : public QObject {
 
   void stopCapture() {
     if (m_worker) m_worker->requestStop();
-    if (!m_captureThread.isRunning()) QCoreApplication::quit();
+    if (!m_captureThread.isRunning()) drainAndQuit();
+  }
+
+  // Flush any queued protocol bytes (e.g. a handshake error) before the event
+  // loop exits, so clients see the message instead of a bare connection close.
+  void drainAndQuit() {
+    static_cast<void>(m_device.waitForDrained(2000));
+    QCoreApplication::quit();
   }
 
   StdioDevice m_device;
@@ -517,6 +537,7 @@ class StdioServer final : public QObject {
   QString m_outputName;
   ChromaMode m_chroma = ChromaMode::Single420;
   std::optional<std::tuple<quint32, quint32, float>> m_pendingResize;
+  bool m_disconnecting = false;
   QThread m_captureThread;
   CaptureWorker* m_worker = nullptr;
 };
@@ -574,9 +595,13 @@ int main(int argc, char* argv[]) {
                    "gliff-server: --headless and --output are mutually exclusive\n");
       return 2;
     }
+    QString requestedOutput = parser.value(outputOption);
+    if (requestedOutput.compare(QStringLiteral("auto"), Qt::CaseInsensitive) == 0) {
+      requestedOutput.clear();
+    }
     StdioServer server(parser.isSet(lowBandwidthOption),
                        parser.isSet(fullChromaOption),
-                       parser.isSet(headlessOption), parser.value(outputOption));
+                       parser.isSet(headlessOption), std::move(requestedOutput));
     return app.exec();
   } catch (const std::exception& error) {
     std::fprintf(stderr, "gliff-server: %s\n", error.what());

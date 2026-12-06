@@ -1,5 +1,7 @@
 #include "outputcapture.h"
 
+#include "hypripc.h"
+
 #include "ext-image-capture-source-v1-client-protocol.h"
 #include "ext-image-copy-capture-v1-client-protocol.h"
 #include <wayland-client.h>
@@ -25,6 +27,14 @@ namespace gliff {
 namespace {
 
 constexpr quint64 kMaxCaptureBytes = 512ULL * 1024 * 1024;
+
+QString displayName() {
+  const QString configured = qEnvironmentVariable("WAYLAND_DISPLAY");
+  if (!configured.isEmpty()) {
+    return configured;
+  }
+  return HyprInstance::discover().waylandDisplay();
+}
 
 struct CaptureState {
   struct Output {
@@ -329,7 +339,8 @@ struct OutputCapture::Impl {
       throw std::runtime_error(std::string("eventfd failed: ") + strerror(errno));
     }
     state.wantedOutput = outputName;
-    state.display = wl_display_connect(nullptr);
+    const auto displayBytes = displayName().toUtf8();
+    state.display = wl_display_connect(displayBytes.constData());
     if (!state.display) {
       close(state.stopFd);
       state.stopFd = -1;
@@ -352,6 +363,9 @@ struct OutputCapture::Impl {
       throw std::runtime_error("cannot read Wayland globals");
     }
     requireRoundtrip(state, "reading Wayland globals");
+    // wl_output.name events are sent in response to the binds made above,
+    // which the first sync cannot cover; roundtrip again so names arrive.
+    requireRoundtrip(state, "receiving Wayland output names");
     if (!state.shm || !state.sourceManager || !state.captureManager) {
       throw std::runtime_error("compositor lacks wl_shm or image-copy-capture");
     }

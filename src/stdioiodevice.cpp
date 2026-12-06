@@ -6,14 +6,20 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdexcept>
 #include <unistd.h>
+
+#include <QElapsedTimer>
 
 namespace gliff {
 namespace {
 
 constexpr qsizetype kReadChunkBytes = 1024 * 1024;
 constexpr qsizetype kMaxQueuedWriteBytes = 256 * 1024 * 1024;
+// Compact the consumed prefix once this much has been written, so a
+// synchronous bytesWritten handler can never grow the buffer unboundedly.
+constexpr qsizetype kWriteCompactBytes = 1024 * 1024;
 
 int nonBlockingFlags(int fd) {
   const int flags = fcntl(fd, F_GETFL);
@@ -62,6 +68,29 @@ qint64 StdioDevice::bytesToWrite() const {
          QIODevice::bytesToWrite();
 }
 
+qint64 StdioDevice::inflightBytes() const {
+  return m_inflightBytes.load(std::memory_order_relaxed);
+}
+
+bool StdioDevice::waitForDrained(int timeoutMs) {
+  QElapsedTimer timer;
+  timer.start();
+  while (!m_failed && bytesToWrite() > 0) {
+    flushOutput();
+    if (bytesToWrite() == 0) {
+      return true;
+    }
+    if (timer.hasExpired(timeoutMs)) {
+      return false;
+    }
+    pollfd fd{STDOUT_FILENO, POLLOUT, 0};
+    if (poll(&fd, 1, 10) < 0 && errno != EINTR) {
+      break;
+    }
+  }
+  return !m_failed && bytesToWrite() == 0;
+}
+
 qint64 StdioDevice::readData(char* data, qint64 maxSize) {
   if (m_readBuffer.isEmpty()) {
     return m_inputClosed ? -1 : 0;
@@ -83,6 +112,7 @@ qint64 StdioDevice::writeData(const char* data, qint64 size) {
     return -1;
   }
   m_writeBuffer.append(data, size);
+  m_inflightBytes.fetch_add(size, std::memory_order_relaxed);
   m_writeNotifier->setEnabled(true);
   return size;
 }
@@ -129,6 +159,11 @@ void StdioDevice::flushOutput() {
     const auto count = ::write(STDOUT_FILENO, data, remaining);
     if (count > 0) {
       m_writeOffset += count;
+      m_inflightBytes.fetch_sub(count, std::memory_order_relaxed);
+      if (m_writeOffset >= kWriteCompactBytes) {
+        m_writeBuffer.remove(0, static_cast<int>(m_writeOffset));
+        m_writeOffset = 0;
+      }
       emit bytesWritten(count);
       continue;
     }

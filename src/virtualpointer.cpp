@@ -71,8 +71,10 @@ struct VirtualPointer::Impl {
         throw std::runtime_error("cannot connect to the Wayland display");
       }
       registry = wl_display_get_registry(display);
+      // The first roundtrip delivers the globals and triggers the wl_output
+      // binds; a second one is needed for the wl_output.name events to arrive.
       if (!registry || wl_registry_add_listener(registry, &kRegistryListener, this) < 0 ||
-          wl_display_roundtrip(display) < 0) {
+          wl_display_roundtrip(display) < 0 || wl_display_roundtrip(display) < 0) {
         throw std::runtime_error("cannot read Wayland globals and outputs");
       }
       if (!seat || !manager || zwlr_virtual_pointer_manager_v1_get_version(manager) < 2) {

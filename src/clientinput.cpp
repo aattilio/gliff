@@ -1,12 +1,15 @@
 #include "clientinput.h"
 
+#include "keymap.h"
+
 #include <exception>
 
 namespace gliff {
 
 ClientInput::ClientInput(const QString& output, const QString& keymap,
                          quint32 width, quint32 height)
-    : m_keyboard(keymap), m_pointer(output, width, height) {}
+    : m_keyboard(keymap.isEmpty() ? KeyState::defaultUs().text() : keymap),
+      m_pointer(output, width, height) {}
 
 void ClientInput::setExtent(quint32 width, quint32 height) {
   m_pointer.setExtent(width, height);

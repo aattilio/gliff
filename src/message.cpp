@@ -301,15 +301,17 @@ std::optional<ClientHello> parseClientHello(const ProtocolMessage& message) {
   hello.caps.maxHeight = requiredU32(caps.at(2), "maximum height");
   for (const auto& value : caps.at(0).toArray()) {
     const auto id = requiredU32(value, "codec");
+    // Protocol version 1 lets these lists grow: skip unknown entries so an
+    // optional new codec does not reject an otherwise compatible client.
     if (id > static_cast<quint32>(Codec::Av1)) {
-      throw std::invalid_argument("unknown Gliff codec in client hello");
+      continue;
     }
     hello.caps.codecs.push_back(static_cast<Codec>(id));
   }
   for (const auto& value : caps.at(3).toArray()) {
     const auto id = requiredU32(value, "chroma mode");
     if (id > static_cast<quint32>(ChromaMode::Single420)) {
-      throw std::invalid_argument("unknown Gliff chroma mode in client hello");
+      continue;
     }
     hello.caps.chroma.push_back(static_cast<ChromaMode>(id));
   }

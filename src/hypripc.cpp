@@ -5,6 +5,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QLocalSocket>
 #include <QRegularExpression>
 #include <QStandardPaths>
@@ -609,16 +610,19 @@ std::pair<quint32, quint32> headlessTarget(quint32 width, quint32 height,
   if (width == 0 || height == 0) {
     throw std::invalid_argument("headless output dimensions must be nonzero");
   }
-  constexpr double maxSide = 4096.0;
-  constexpr double maxPixels = 3840.0 * 2160.0;
+  // Fit the output to the software encoder's hard limits so a large resize
+  // cannot start a capture worker that immediately fails.
+  constexpr double maxWidth = 3840.0;
+  constexpr double maxHeight = 2160.0;
+  constexpr double maxPixels = maxWidth * maxHeight;
   const double w = width;
   const double h = height;
-  const double fit = std::min({maxSide / w, maxSide / h,
+  const double fit = std::min({maxWidth / w, maxHeight / h,
                                std::sqrt(maxPixels / (w * h)), 1.0});
   const auto cappedWidth = std::clamp(static_cast<quint32>(w * fit), 320U,
-                                      static_cast<quint32>(maxSide)) & ~1U;
+                                      static_cast<quint32>(maxWidth)) & ~1U;
   const auto cappedHeight = std::clamp(static_cast<quint32>(h * fit), 240U,
-                                       static_cast<quint32>(maxSide)) & ~1U;
+                                       static_cast<quint32>(maxHeight)) & ~1U;
   return cleanMode(cappedWidth, cappedHeight, scale);
 }
 

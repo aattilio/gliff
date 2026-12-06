@@ -4,6 +4,8 @@
 #include <QIODevice>
 #include <QSocketNotifier>
 
+#include <atomic>
+
 namespace gliff {
 
 // Nonblocking duplex QIODevice for a remote Gliff process speaking over SSH
@@ -18,6 +20,11 @@ class StdioDevice final : public QIODevice {
   [[nodiscard]] bool isSequential() const override;
   [[nodiscard]] qint64 bytesAvailable() const override;
   [[nodiscard]] qint64 bytesToWrite() const override;
+  // Thread-safe count of queued bytes not yet written to stdout.
+  [[nodiscard]] qint64 inflightBytes() const;
+  // Synchronously write out the queued bytes (used before exiting so error
+  // messages reach the client). Returns false on failure or timeout.
+  bool waitForDrained(int timeoutMs);
 
  signals:
   void inputClosed();
@@ -43,6 +50,7 @@ class StdioDevice final : public QIODevice {
   int m_outputFlags = -1;
   bool m_inputClosed = false;
   bool m_failed = false;
+  std::atomic<qint64> m_inflightBytes{0};
 };
 
 }  // namespace gliff
