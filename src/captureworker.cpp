@@ -17,10 +17,11 @@
 
 namespace gliff {
 
-CaptureWorker::CaptureWorker(QString outputName,
+CaptureWorker::CaptureWorker(QString outputName, QString waylandDisplay,
                              SoftwareEncoderSettings settings,
                              ChromaMode chroma)
     : m_outputName(std::move(outputName)),
+      m_waylandDisplay(std::move(waylandDisplay)),
       m_settings(settings),
       m_chroma(chroma) {
   qRegisterMetaType<EncodedVideoFrame>();
@@ -59,7 +60,7 @@ void CaptureWorker::run() {
                error.what());
       softwareEncoder = std::make_unique<SoftwareEncoder>(m_settings, m_chroma);
     }
-    capture = std::make_unique<OutputCapture>(m_outputName);
+    capture = std::make_unique<OutputCapture>(m_outputName, m_waylandDisplay);
     {
       std::lock_guard lock(m_captureMutex);
       m_capture = capture.get();

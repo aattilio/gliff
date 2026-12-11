@@ -1,6 +1,5 @@
 #include "virtualkeyboard.h"
 
-#include "hypripc.h"
 #include "keymap.h"
 
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
@@ -22,14 +21,6 @@
 
 namespace gliff {
 namespace {
-
-QString displayName() {
-  const QString configured = qEnvironmentVariable("WAYLAND_DISPLAY");
-  if (!configured.isEmpty()) {
-    return configured;
-  }
-  return HyprInstance::discover().waylandDisplay();
-}
 
 uint32_t monotonicMilliseconds() {
   timespec now{};
@@ -93,9 +84,13 @@ struct VirtualKeyboard::Impl {
   std::vector<Retired> retired;
   std::set<quint32> pressed;
 
-  explicit Impl(const QString& text) : keymapText(text), keys(KeyState::fromText(text)) {
+  Impl(const QString& text, const QString& waylandDisplay)
+      : keymapText(text), keys(KeyState::fromText(text)) {
     try {
-      const auto displayBytes = displayName().toUtf8();
+      const auto displayBytes = waylandDisplay.toUtf8();
+      if (displayBytes.isEmpty()) {
+        throw std::invalid_argument("Wayland display name must not be empty");
+      }
       display = wl_display_connect(displayBytes.constData());
       if (!display) {
         throw std::runtime_error("cannot connect to the Wayland display");
@@ -270,8 +265,9 @@ const wl_registry_listener VirtualKeyboard::Impl::kRegistryListener{
     .global_remove = [](void*, wl_registry*, uint32_t) {},
 };
 
-VirtualKeyboard::VirtualKeyboard(const QString& keymap)
-    : m_impl(std::make_unique<Impl>(keymap)) {}
+VirtualKeyboard::VirtualKeyboard(const QString& keymap,
+                                 const QString& waylandDisplay)
+    : m_impl(std::make_unique<Impl>(keymap, waylandDisplay)) {}
 VirtualKeyboard::~VirtualKeyboard() = default;
 
 void VirtualKeyboard::key(quint32 evdevCode, bool pressed) {

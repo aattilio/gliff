@@ -133,6 +133,7 @@ class StdioServer final : public QObject {
       const quint32 width = evenDimension(std::clamp(hello.caps.maxWidth, 320U, 1920U));
       const quint32 height = evenDimension(std::clamp(hello.caps.maxHeight, 240U, 1080U));
       m_instance = HyprInstance::discover();
+      m_waylandDisplay = m_instance->waylandDisplay();
       HyprMonitor monitor;
       if (m_headlessOutput) {
         const QString outputName = QStringLiteral("gliff-%1-%2")
@@ -163,7 +164,7 @@ class StdioServer final : public QObject {
       const QString outputName = monitor.name;
       m_input = std::make_unique<ClientInput>(
           outputName, hello.keymap, logicalDimension(monitor.width, monitor.scale),
-          logicalDimension(monitor.height, monitor.scale));
+          logicalDimension(monitor.height, monitor.scale), m_waylandDisplay);
       m_session = std::make_unique<ServerSession>(
           &m_handshake, &m_connection, *m_input, hello.caps, m_headlessOutput);
       connect(m_session.get(), &ServerSession::clipboardOfferChanged, this,
@@ -473,7 +474,7 @@ class StdioServer final : public QObject {
 
   void startCapture(quint32 width, quint32 height) {
       auto* worker = new CaptureWorker(
-          m_outputName,
+          m_outputName, m_waylandDisplay,
           SoftwareEncoderSettings{width, height,
                                   m_lowBandwidth ? 2'000'000U : 8'000'000U,
                                   30},
@@ -535,6 +536,7 @@ class StdioServer final : public QObject {
   quint32 m_clipboardSerial = 0;
   bool m_clipboardOfferInitialized = false;
   QString m_outputName;
+  QString m_waylandDisplay;
   ChromaMode m_chroma = ChromaMode::Single420;
   std::optional<std::tuple<quint32, quint32, float>> m_pendingResize;
   bool m_disconnecting = false;

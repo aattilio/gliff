@@ -1,7 +1,5 @@
 #include "outputcapture.h"
 
-#include "hypripc.h"
-
 #include "ext-image-capture-source-v1-client-protocol.h"
 #include "ext-image-copy-capture-v1-client-protocol.h"
 #include <wayland-client.h>
@@ -27,14 +25,6 @@ namespace gliff {
 namespace {
 
 constexpr quint64 kMaxCaptureBytes = 512ULL * 1024 * 1024;
-
-QString displayName() {
-  const QString configured = qEnvironmentVariable("WAYLAND_DISPLAY");
-  if (!configured.isEmpty()) {
-    return configured;
-  }
-  return HyprInstance::discover().waylandDisplay();
-}
 
 struct CaptureState {
   struct Output {
@@ -330,7 +320,7 @@ struct OutputCapture::Impl {
   bool usable = true;
   bool firstFrame = true;
 
-  explicit Impl(const QString& outputName) {
+  Impl(const QString& outputName, const QString& waylandDisplay) {
     if (outputName.isEmpty()) {
       throw std::invalid_argument("output name must not be empty");
     }
@@ -339,7 +329,12 @@ struct OutputCapture::Impl {
       throw std::runtime_error(std::string("eventfd failed: ") + strerror(errno));
     }
     state.wantedOutput = outputName;
-    const auto displayBytes = displayName().toUtf8();
+    const auto displayBytes = waylandDisplay.toUtf8();
+    if (displayBytes.isEmpty()) {
+      close(state.stopFd);
+      state.stopFd = -1;
+      throw std::invalid_argument("Wayland display name must not be empty");
+    }
     state.display = wl_display_connect(displayBytes.constData());
     if (!state.display) {
       close(state.stopFd);
@@ -506,8 +501,9 @@ struct OutputCapture::Impl {
   }
 };
 
-OutputCapture::OutputCapture(const QString& outputName)
-    : m_impl(std::make_unique<Impl>(outputName)) {}
+OutputCapture::OutputCapture(const QString& outputName,
+                             const QString& waylandDisplay)
+    : m_impl(std::make_unique<Impl>(outputName, waylandDisplay)) {}
 
 OutputCapture::~OutputCapture() = default;
 

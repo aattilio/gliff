@@ -18,8 +18,8 @@ class CaptureWorker final : public QObject {
   Q_OBJECT
 
  public:
-  CaptureWorker(QString outputName, SoftwareEncoderSettings settings,
-                ChromaMode chroma);
+  CaptureWorker(QString outputName, QString waylandDisplay,
+                SoftwareEncoderSettings settings, ChromaMode chroma);
 
   // Safe from another thread; wakes an idle Wayland capture immediately.
   void requestStop() noexcept;
@@ -39,6 +39,7 @@ class CaptureWorker final : public QObject {
 
  private:
   QString m_outputName;
+  QString m_waylandDisplay;
   SoftwareEncoderSettings m_settings;
   ChromaMode m_chroma;
   std::atomic_bool m_stopRequested = false;

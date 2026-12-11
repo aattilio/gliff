@@ -119,6 +119,25 @@ if(GLIFF_BUILD_TESTS)
   target_compile_features(gliff-clipboard-tests PRIVATE cxx_std_20)
   target_compile_options(gliff-clipboard-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
   add_test(NAME gliff-clipboard COMMAND gliff-clipboard-tests)
+
+  qt_add_executable(gliff-framedconnection-tests tests/framedconnectiontest.cpp)
+  target_link_libraries(gliff-framedconnection-tests PRIVATE gliff-proto Qt6::Test)
+  target_compile_features(gliff-framedconnection-tests PRIVATE cxx_std_20)
+  target_compile_options(gliff-framedconnection-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME gliff-framedconnection COMMAND gliff-framedconnection-tests)
+
+  qt_add_executable(gliff-protocol-tests tests/test_protocol.cpp)
+  target_link_libraries(gliff-protocol-tests PRIVATE gliff-proto Qt6::Test)
+  target_compile_features(gliff-protocol-tests PRIVATE cxx_std_20)
+  target_compile_options(gliff-protocol-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME gliff-protocol COMMAND gliff-protocol-tests)
+
+  qt_add_executable(gliff-server-shutdown-tests tests/test_server_shutdown.cpp)
+  target_link_libraries(gliff-server-shutdown-tests PRIVATE Qt6::Core Qt6::Test)
+  target_compile_features(gliff-server-shutdown-tests PRIVATE cxx_std_20)
+  target_compile_options(gliff-server-shutdown-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME gliff-server-shutdown
+    COMMAND gliff-server-shutdown-tests $<TARGET_FILE:gliff-server>)
 endif()
 
 include(GNUInstallDirs)

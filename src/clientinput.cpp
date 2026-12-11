@@ -7,9 +7,11 @@
 namespace gliff {
 
 ClientInput::ClientInput(const QString& output, const QString& keymap,
-                         quint32 width, quint32 height)
-    : m_keyboard(keymap.isEmpty() ? KeyState::defaultUs().text() : keymap),
-      m_pointer(output, width, height) {}
+                         quint32 width, quint32 height,
+                         const QString& waylandDisplay)
+    : m_keyboard(keymap.isEmpty() ? KeyState::defaultUs().text() : keymap,
+                 waylandDisplay),
+      m_pointer(output, width, height, waylandDisplay) {}
 
 void ClientInput::setExtent(quint32 width, quint32 height) {
   m_pointer.setExtent(width, height);

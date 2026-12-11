@@ -13,8 +13,8 @@ enum class PointerAxis { Vertical, Horizontal };
 // Sends absolute pointer, button, and scroll input through wlr virtual pointer.
 class VirtualPointer final {
  public:
-  explicit VirtualPointer(const QString& output, quint32 width = 1,
-                          quint32 height = 1);
+  VirtualPointer(const QString& output, quint32 width, quint32 height,
+                 const QString& waylandDisplay);
   ~VirtualPointer();
 
   VirtualPointer(const VirtualPointer&) = delete;

@@ -15,7 +15,7 @@ namespace gliff {
 class ClientInput final {
  public:
   ClientInput(const QString& output, const QString& keymap, quint32 width,
-              quint32 height);
+              quint32 height, const QString& waylandDisplay);
 
   void setExtent(quint32 width, quint32 height);
   [[nodiscard]] bool handle(const ClientControl& control);

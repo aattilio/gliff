@@ -20,14 +20,6 @@
 namespace gliff {
 namespace {
 
-QString displayName() {
-  const QString configured = qEnvironmentVariable("WAYLAND_DISPLAY");
-  if (!configured.isEmpty()) {
-    return configured;
-  }
-  return HyprInstance::discover().waylandDisplay();
-}
-
 uint32_t monotonicMilliseconds() {
   timespec now{};
   if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
@@ -62,10 +54,14 @@ struct VirtualPointer::Impl {
   quint32 extentWidth = 1;
   quint32 extentHeight = 1;
 
-  Impl(const QString& requestedOutput, quint32 width, quint32 height)
+  Impl(const QString& requestedOutput, quint32 width, quint32 height,
+       const QString& waylandDisplay)
       : extentWidth(std::max(width, 1U)), extentHeight(std::max(height, 1U)) {
     try {
-      const auto name = displayName().toUtf8();
+      const auto name = waylandDisplay.toUtf8();
+      if (name.isEmpty()) {
+        throw std::invalid_argument("Wayland display name must not be empty");
+      }
       display = wl_display_connect(name.constData());
       if (!display) {
         throw std::runtime_error("cannot connect to the Wayland display");
@@ -367,8 +363,8 @@ const wl_output_listener VirtualPointer::Impl::kOutputListener{
 };
 
 VirtualPointer::VirtualPointer(const QString& output, quint32 width,
-                               quint32 height)
-    : m_impl(std::make_unique<Impl>(output, width, height)) {}
+                               quint32 height, const QString& waylandDisplay)
+    : m_impl(std::make_unique<Impl>(output, width, height, waylandDisplay)) {}
 VirtualPointer::~VirtualPointer() = default;
 
 void VirtualPointer::setExtent(quint32 width, quint32 height) {

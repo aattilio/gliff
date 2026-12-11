@@ -11,7 +11,7 @@ namespace gliff {
 // Sends remote key events through zwp_virtual_keyboard_v1.
 class VirtualKeyboard final {
  public:
-  explicit VirtualKeyboard(const QString& keymap);
+  VirtualKeyboard(const QString& keymap, const QString& waylandDisplay);
   ~VirtualKeyboard();
 
   VirtualKeyboard(const VirtualKeyboard&) = delete;

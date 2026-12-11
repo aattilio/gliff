@@ -22,7 +22,7 @@ struct CapturedOutputFrame {
 // five seconds, while later requests wait until damage or a display error.
 class OutputCapture final {
  public:
-  explicit OutputCapture(const QString& outputName);
+  OutputCapture(const QString& outputName, const QString& waylandDisplay);
   ~OutputCapture();
 
   OutputCapture(const OutputCapture&) = delete;
